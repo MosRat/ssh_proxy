@@ -315,7 +315,7 @@ fn proxy_args_convert_to_route_intent_without_cli_types() {
 
     match cli.command {
         Commands::Proxy(args) => {
-            let intent = intent::RouteIntent::from(&args);
+            let intent = intent::RouteIntent::from(args.as_ref());
 
             assert_eq!(intent.ssh.target, "edge");
             assert_eq!(intent.direction, model::RouteDirection::LocalUsesRemote);

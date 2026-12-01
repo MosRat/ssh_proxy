@@ -45,6 +45,10 @@ pub struct ProxySessionRecord {
 }
 
 impl ProxySessionRecord {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the public session record constructor signature."
+    )]
     pub fn from_job(
         session_id: impl Into<String>,
         target: impl Into<String>,

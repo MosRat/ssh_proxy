@@ -5,12 +5,12 @@ edition.workspace = true
 description.workspace = true
 license.workspace = true
 readme.workspace = true
-homepage.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+subtle = "2"
 anyhow.workspace = true
 quinn.workspace = true
 serde.workspace = true
@@ -19,6 +19,9 @@ ssh-proxy-core.workspace = true
 ssh-proxy-protocol.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
+
+[target."cfg(unix)".dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 rcgen.workspace = true

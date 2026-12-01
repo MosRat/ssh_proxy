@@ -46,13 +46,13 @@ test('builds running restart action and proxy-aware apply description', () => {
   const calls = [];
   const items = buildRemoteProxyMenuItems('running', {
     proxy: {
-      remoteUrl: 'http://127.0.0.1:17890',
+      remoteUrl: 'http://user:secret@127.0.0.1:17890',
     },
   }, actions(calls));
 
   assert.equal(items[0].label, '$(debug-restart) Restart');
   assert.equal(items[0].description, 'Rebuild the SSH reverse tunnel');
-  assert.equal(items[3].description, 'Write http://127.0.0.1:17890 to remote VS Code, terminal, and Git settings');
+  assert.equal(items[3].description, 'Write http://<redacted>@127.0.0.1:17890 to remote VS Code, terminal, and Git settings');
   items[0].run();
   items[3].run();
   assert.deepEqual(calls, ['restart', 'applySettingsOnly']);

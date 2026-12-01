@@ -17,7 +17,7 @@ use tokio::{
 
 use crate::{
     cli,
-    ssh_client::{self, Client, SshStream},
+    ssh_client::{Client, SshStream},
 };
 
 mod control;
@@ -416,15 +416,12 @@ impl State {
     }
 
     pub fn request_shutdown(&self) {
-        self.shutdown.store(true, Ordering::Relaxed);
+        self.shutdown.store(true, Ordering::Release);
         self.shutdown_notify.notify_waiters();
     }
 
     async fn shutdown_notified(&self) {
-        let notified = self.shutdown_notify.notified();
-        if !self.shutdown.load(Ordering::Relaxed) {
-            notified.await;
-        }
+        crate::control_socket::wait_for_shutdown(&self.shutdown, &self.shutdown_notify).await;
     }
 }
 
@@ -440,11 +437,7 @@ fn last_sampled_u64(sample_count: u64, value: u64) -> Option<u64> {
 }
 
 fn average_sampled_u64(sample_count: u64, total: u64) -> Option<u64> {
-    if sample_count == 0 {
-        None
-    } else {
-        Some(total / sample_count)
-    }
+    total.checked_div(sample_count)
 }
 
 fn workload_hint_name(hint: cli::RouteWorkloadHint) -> &'static str {
@@ -513,12 +506,12 @@ const BULK_THRESHOLD: usize = 1024 * 1024;
 
 impl Stream {
     fn observe_transfer(&mut self, bytes: usize) {
-        if let Some(left) = &mut self.bytes_until_bulk {
-            if *left != 0 {
-                *left = left.saturating_sub(bytes);
-                if *left == 0 {
-                    self.session.bulk_channels.fetch_add(1, Ordering::Relaxed);
-                }
+        if let Some(left) = &mut self.bytes_until_bulk
+            && *left != 0
+        {
+            *left = left.saturating_sub(bytes);
+            if *left == 0 {
+                self.session.bulk_channels.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
@@ -718,6 +711,16 @@ mod tests {
             no_reconnect: false,
             control_listen: None,
         }
+    }
+
+    #[tokio::test]
+    async fn bind_failure_signals_shutdown_to_native_tasks() {
+        let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut args = proxy_args();
+        args.listen = occupied.local_addr().unwrap();
+        let state = State::new(args.clone());
+        assert!(run_with_state(args, state.clone()).await.is_err());
+        assert!(state.shutdown.load(Ordering::Acquire));
     }
 
     #[tokio::test]

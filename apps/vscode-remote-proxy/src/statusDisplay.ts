@@ -1,3 +1,5 @@
+import { asRecord, asString } from './jsonValues';
+import { redactSshProxyText } from './sshProxyCliUtils';
 import { SshProxyKernelStatusSnapshot } from './sshProxyKernelStatus';
 import { AppliedProxy, ForwardingBackendKind } from './types';
 
@@ -38,7 +40,7 @@ export function buildRemoteProxyStatusLines(input: RemoteProxyStatusLineInput): 
     `route health: ${describeSshProxyRouteHealth(input.backend, input.kernelStatus)}`,
     `handoff probe: ${describeSshProxyHandoffProbe(input.backend, input.kernelStatus)}`,
     `last error: ${input.lastError ?? 'none'}`,
-  ];
+  ].map(redactSshProxyText);
 }
 
 export function describeSshProxyDaemonHealth(
@@ -137,13 +139,7 @@ function formatBool(value: boolean | undefined): string {
   return value === undefined ? 'unknown' : String(value);
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
 
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
 
 function asBool(value: unknown): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined;

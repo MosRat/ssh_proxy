@@ -32,18 +32,18 @@ pub(super) fn spawn_route_supervisor(
             let result = match spec.clone() {
                 RouteSpec::Forward { proxy } => match link_state.clone() {
                     Some(RouteLinkState::Spx(state)) => {
-                        controller::run_with_state(proxy, state).await
+                        controller::run_with_state(*proxy, state).await
                     }
                     Some(RouteLinkState::QuicNative(state)) => {
-                        controller::run_quic_native_with_slot(proxy, state).await
+                        controller::run_quic_native_with_slot(*proxy, state).await
                     }
                     Some(RouteLinkState::SshNative(state)) => {
-                        controller::run_ssh_native_with_state(proxy, state).await
+                        controller::run_ssh_native_with_state(*proxy, state).await
                     }
-                    None => controller::run(proxy).await,
+                    None => controller::run(*proxy).await,
                 },
                 RouteSpec::Reverse { reverse } => {
-                    reverse::run(reverse.into(), config.clone()).await
+                    reverse::run((*reverse).into(), config.clone()).await
                 }
             };
             let mut stats = stats.lock().await;

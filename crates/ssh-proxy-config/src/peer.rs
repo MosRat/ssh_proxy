@@ -15,6 +15,6 @@ impl AppConfig {
 
 pub fn sorted_peers(config: &AppConfig) -> Vec<(&String, &PeerRecord)> {
     let mut peers = config.peers.iter().collect::<Vec<_>>();
-    peers.sort_by(|(left, _), (right, _)| left.cmp(right));
+    peers.sort_by_key(|(left, _)| *left);
     peers
 }

@@ -253,7 +253,7 @@ pub(super) fn apply_profile(
 
 pub(super) fn sorted_profiles(config: &AppConfig) -> Vec<(&String, &ProxyProfile)> {
     let mut profiles = config.profiles.iter().collect::<Vec<_>>();
-    profiles.sort_by(|(left, _), (right, _)| left.cmp(right));
+    profiles.sort_by_key(|(left, _)| *left);
     profiles
 }
 

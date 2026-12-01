@@ -35,18 +35,18 @@ impl RemoteArtifactPlan {
         }
     }
 
-    pub(super) fn read_command(&self) -> String {
+    pub(super) fn read_command(&self) -> Result<String> {
         self.intent.read_command()
     }
 
-    pub(super) fn write_command(&self) -> String {
+    pub(super) fn write_command(&self) -> Result<String> {
         self.intent.write_command()
     }
 
     pub(super) async fn read(&self, client: &ssh_client::Client) -> Result<String> {
         let executor = SshExecutor::new(client);
         let bytes = executor
-            .read_artifact(self.read_command())
+            .read_artifact(self.read_command()?)
             .await
             .with_context(|| format!("{} failed", self.intent.label))?;
         String::from_utf8(bytes)
@@ -56,7 +56,7 @@ impl RemoteArtifactPlan {
     pub(super) async fn write(&self, client: &ssh_client::Client, bytes: Vec<u8>) -> Result<()> {
         let executor = SshExecutor::new(client);
         executor
-            .write_artifact(self.write_command(), self.artifact, bytes)
+            .write_artifact(self.write_command()?, self.artifact, bytes)
             .await
             .with_context(|| format!("{} failed", self.intent.label))
     }

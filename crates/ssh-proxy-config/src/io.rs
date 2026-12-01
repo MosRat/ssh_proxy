@@ -1,8 +1,7 @@
 use std::{
-    fs::{self, File, OpenOptions},
+    fs,
     io::Write,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result};
@@ -51,64 +50,46 @@ pub fn file_sha256_fingerprint(path: &Path) -> Option<String> {
 }
 
 pub fn save_text_file_private(path: &Path, text: &str) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
-    let temp = temp_save_path(path);
-    let mut file = create_private_file(&temp)
-        .with_context(|| format!("failed to create temp file {}", temp.display()))?;
-    let result = (move || -> Result<()> {
-        file.write_all(text.as_bytes())
-            .context("write temporary state")?;
-        file.sync_all().context("sync temporary state")
-    })()
-    .and_then(|()| replace_file(&temp, path));
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result.with_context(|| format!("failed to save {}", path.display()))
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))?;
+    let mut temp =
+        tempfile::NamedTempFile::new_in(parent).context("create temporary state file")?;
+    set_file_private(temp.path(), true)?;
+    temp.write_all(text.as_bytes())
+        .context("write temporary state")?;
+    temp.as_file().sync_all().context("sync temporary state")?;
+    persist_state(temp.into_temp_path(), path)
+        .with_context(|| format!("failed to save {}", path.display()))
 }
 
-fn temp_save_path(path: &Path) -> PathBuf {
-    let pid = std::process::id();
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("config");
-    path.with_file_name(format!(".{name}.{pid}.{stamp}.tmp"))
+#[cfg(not(windows))]
+fn persist_state(temp: tempfile::TempPath, path: &Path) -> std::io::Result<()> {
+    Ok(temp.persist(path)?)
 }
 
-fn create_private_file(path: &Path) -> Result<File> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        Ok(OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)?)
+#[cfg(windows)]
+fn persist_state(mut temp: tempfile::TempPath, path: &Path) -> std::io::Result<()> {
+    // Concurrent MoveFileExW calls may briefly deny access to the destination, even after
+    // the writer closes its handle. Reuse the same complete file for every attempt.
+    let mut delays = [2, 4, 8, 16, 32, 64, 128].into_iter();
+    loop {
+        match temp.persist(path) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                if matches!(error.error.raw_os_error(), Some(5 | 32))
+                    && let Some(ms) = delays.next()
+                {
+                    temp = error.path;
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                } else {
+                    return Err(error.error);
+                }
+            }
+        }
     }
-    #[cfg(not(unix))]
-    {
-        Ok(OpenOptions::new().write(true).create_new(true).open(path)?)
-    }
-}
-
-fn replace_file(temp: &Path, target: &Path) -> Result<()> {
-    set_file_private(temp, true)?;
-    fs::rename(temp, target).with_context(|| {
-        format!(
-            "failed to rename {} to {}",
-            temp.display(),
-            target.display()
-        )
-    })?;
-    Ok(())
 }
 
 pub fn set_file_private(path: &Path, secret: bool) -> Result<()> {
@@ -132,6 +113,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn concurrent_saves_publish_one_complete_value() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state");
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let (barrier, path) = (&barrier, &path);
+                scope.spawn(move || {
+                    barrier.wait();
+                    save_text_file_private(path, &format!("value-{i}")).unwrap();
+                });
+            }
+        });
+        let saved = fs::read_to_string(path).unwrap();
+        assert!((0..8).any(|i| saved == format!("value-{i}")));
+        assert_eq!(directory.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[test]
     fn private_text_save_replaces_existing_file() {
         let dir = std::env::temp_dir().join(format!("ssh_proxy-config-{}", std::process::id()));
         let path = dir.join("config.toml");
@@ -139,7 +139,6 @@ mod tests {
         save_text_file_private(&path, "first").unwrap();
         save_text_file_private(&path, "second").unwrap();
 
-        assert!(replace_file(&dir.join("missing.tmp"), &path).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
         let _ = std::fs::remove_dir_all(dir);
     }

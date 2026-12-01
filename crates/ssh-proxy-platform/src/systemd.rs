@@ -197,10 +197,20 @@ async fn run_systemd_plan_async(plan: &SystemdDbusPlan) -> anyhow::Result<Native
         }
         SystemdOperation::Status => {
             let unit = plan.unit.as_deref().context("status requires unit")?;
-            proxy
+            let reply = proxy
                 .call_method("GetUnit", &(unit))
                 .await
                 .with_context(|| format!("failed to query {unit} through D-Bus"))?;
+            let path: zbus::OwnedObjectPath = reply.body().deserialize()?;
+            let unit_proxy = Proxy::new(
+                &connection,
+                "org.freedesktop.systemd1",
+                path,
+                "org.freedesktop.systemd1.Unit",
+            )
+            .await?;
+            let active: String = unit_proxy.get_property("ActiveState").await?;
+            return Ok(native_outcome(plan, active == "active").with_status(active));
         }
         SystemdOperation::SetUserLinger => bail!("SetUserLinger is handled through logind"),
     }

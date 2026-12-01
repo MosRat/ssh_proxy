@@ -100,7 +100,7 @@ pub async fn daemon(args: cli::DaemonArgs, config: config::AppConfig) -> Result<
         cli::DaemonCommand::Serve(node_args) => {
             node_daemon::run(
                 cli::NodeArgs {
-                    command: cli::NodeCommand::Daemon(node_args),
+                    command: cli::NodeCommand::Daemon(*node_args),
                 },
                 config,
             )

@@ -57,6 +57,12 @@ structured blockers and `repair_action`:
 User-facing repair commands should point at `ssh_proxy daemon install`,
 `ssh_proxy daemon update`, `ssh_proxy status`, or `ssh_proxy doctor`.
 
+QUIC and server-authenticated TLS listeners require a nonempty daemon token. Configure the matching remote token on the client. TLS listeners with a client CA authenticate the client certificate. Upgrade both ends together when moving existing TLS or QUIC routes to this version. Remote node management sends JSON on standard input and requires the upgraded helper.
+
+The optional legacy `proxy --control-listen` endpoint accepts loopback connections and requires `SSH_PROXY_LEGACY_CONTROL_TOKEN` in the proxy and local control-client environments. The benchmark runner provisions its own per-run token.
+
+Before a staged self-update, configure `SSH_PROXY_TRUSTED_UPDATE_SHA256` in the daemon service environment with the SHA-256 digest of the administrator-approved binary and restart the daemon. Update candidates can be up to 256 MiB. On Windows, the installation volume must support persistent ACLs, and the daemon stages updates in a directory restricted to SYSTEM and Administrators. The daemon checks its private staged copy against this digest before executing it. Alternatively configure `SSH_PROXY_UPDATE_PUBLIC_KEY` with the 32-byte Ed25519 public key in hexadecimal. In this mode the daemon requires a raw 64-byte detached signature at `<source>.sig` over the 64 lowercase ASCII hex digits of the binary’s SHA-256 digest, without a trailing newline. The public key takes precedence over the digest pin. The daemon records the expected digest before scheduling the service restart. At startup it hashes the running executable and records a failed update when the digest differs or is unavailable. A failed service start triggers restoration of the backup.
+
 ## Proxy Session Lifecycle
 
 `up` creates an `ensure_proxy_session` job. The daemon records a session id,

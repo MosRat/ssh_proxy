@@ -313,9 +313,11 @@ impl ServicePlan {
             self.exe.display().to_string(),
             provider,
             platform_service_name(self.scope),
-            Some(self.endpoint.clone()),
-            self.transport,
-            self.token.clone(),
+            crate::peer_lifecycle::spec::LocalDaemonConnection {
+                control_endpoint: Some(self.endpoint.clone()),
+                transport: self.transport,
+                token: self.token.clone(),
+            },
             state_dir,
         )
     }
@@ -374,13 +376,13 @@ fn copy_binary(source: &PathBuf, target: &PathBuf) -> Result<()> {
                 target.display()
             );
         };
-        return Err(err).with_context(|| {
+        Err(err).with_context(|| {
             format!(
                 "failed to copy {} to {}",
                 source.display(),
                 target.display()
             )
-        });
+        })
     }
     #[cfg(not(windows))]
     {

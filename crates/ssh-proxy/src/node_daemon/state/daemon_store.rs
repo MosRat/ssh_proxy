@@ -1,5 +1,6 @@
 use anyhow::Result;
 use serde_json::{Value, json};
+use ssh_proxy_daemon::{DaemonStagedUpdate, DaemonUpdateSwitchPlan};
 
 use super::{ProductionState, STORE_VERSION, now_unix};
 
@@ -9,33 +10,42 @@ impl ProductionState {
         name: &str,
         control_endpoint: &str,
     ) -> Result<()> {
+        let pending = matches!(
+            self.daemon.read().await.daemon.update_state.as_str(),
+            "switching" | "restart_daemon"
+        );
+        let digest = if pending {
+            Some(super::super::management::running_binary_digest().await)
+        } else {
+            None
+        };
         self.daemon
             .update(|store| {
                 let now = now_unix();
                 store.version = STORE_VERSION;
                 store.daemon.version = env!("CARGO_PKG_VERSION").to_string();
                 store.daemon.health = "healthy".to_string();
-                if matches!(
-                    store.daemon.update_state.as_str(),
-                    "switching" | "restart_daemon"
-                ) {
-                    store.daemon.update_state = "healthy".to_string();
-                    let update = json!({
-                        "state": "healthy",
-                        "message": "daemon restarted after staged update",
-                        "updated_at_unix": now,
-                    });
-                    store.daemon.update = Some(match store.daemon.update.take() {
-                        Some(Value::Object(mut existing)) => {
-                            if let Value::Object(update_object) = update {
-                                existing.extend(update_object);
-                            }
-                            Value::Object(existing)
-                        }
-                        _ => update,
-                    });
-                } else {
-                    store.daemon.update_state = "idle".to_string();
+                if let Some(actual) = digest {
+                    let mut update = store
+                        .daemon
+                        .update
+                        .take()
+                        .and_then(|v| v.as_object().cloned())
+                        .unwrap_or_default();
+                    let expected = update.get("staged_hash").and_then(Value::as_str);
+                    let error = match actual {
+                        Ok(hash) if expected.is_some_and(|h| hash.eq_ignore_ascii_case(h)) => None,
+                        Ok(_) => Some(
+                            "running binary does not match the staged SHA-256 digest".to_string(),
+                        ),
+                        Err(e) => Some(format!("could not verify the running binary: {e}")),
+                    };
+                    let outcome = if error.is_some() { "failed" } else { "healthy" };
+                    store.daemon.update_state = outcome.to_string();
+                    update.insert("state".into(), json!(outcome));
+                    update.insert("last_error".into(), json!(error));
+                    update.insert("updated_at_unix".into(), json!(now));
+                    store.daemon.update = Some(Value::Object(update));
                 }
                 store.daemon.control_endpoint = Some(control_endpoint.to_string());
                 store.daemon.name = Some(name.to_string());
@@ -75,11 +85,8 @@ impl ProductionState {
         &self,
         state: &str,
         source: Option<String>,
-        staged_path: Option<String>,
-        staged_hash: Option<String>,
-        staged_version: Option<String>,
-        switch_script: Option<String>,
-        backup_path: Option<String>,
+        staged: Option<&DaemonStagedUpdate>,
+        switch: Option<&DaemonUpdateSwitchPlan>,
         last_error: Option<String>,
     ) -> Result<Value> {
         self.daemon
@@ -97,11 +104,11 @@ impl ProductionState {
                 let update = json!({
                     "state": store.daemon.update_state,
                     "source": source,
-                    "staged_path": staged_path,
-                    "staged_hash": staged_hash,
-                    "staged_version": staged_version,
-                    "switch_script": switch_script,
-                    "backup_path": backup_path,
+                    "staged_path": staged.map(|s| s.staged_path.display().to_string()),
+                    "staged_hash": staged.map(|s| &s.hash),
+                    "staged_version": staged.map(|s| &s.version),
+                    "switch_script": switch.map(|p| p.script_path.display().to_string()),
+                    "backup_path": switch.map(|p| p.backup_path.display().to_string()),
                     "last_error": last_error,
                     "updated_at_unix": now,
                 });

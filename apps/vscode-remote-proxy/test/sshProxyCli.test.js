@@ -247,3 +247,10 @@ test('rejects CLI output over the combined byte limit', async () => {
   const cli = new SshProxyCli(process.execPath, { appendLine() {} });
   await assert.rejects(cli.run(['-e', "process.stderr.end(Buffer.alloc(9 * 1024 * 1024))"]), /output limit/);
 });
+
+test('redaction preserves compact JSON fields and query text', () => {
+  const fields = { local_proxy: 'socks5://127.0.0.1:1080', target: 'alice@host', url: 'http://local/?to=alice@host' };
+  assert.equal(redactSshProxyText(JSON.stringify(fields)), JSON.stringify(fields));
+  const withCredentials = JSON.stringify({ ...fields, proxy: "http://alice:p'ass@host" });
+  assert.deepEqual(JSON.parse(redactSshProxyText(withCredentials)), { ...fields, proxy: 'http://<redacted>@host' });
+});

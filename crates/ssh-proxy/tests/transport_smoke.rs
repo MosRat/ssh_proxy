@@ -55,6 +55,8 @@ fn run_quic_proxy_case(remote_transport: &str, body: &'static str) {
             "warn",
             "node",
             "daemon",
+            "--token",
+            "transport-test-token",
             "--control",
             &endpoint,
             "--quic-transport",
@@ -73,13 +75,14 @@ fn run_quic_proxy_case(remote_transport: &str, body: &'static str) {
         .spawn()
         .map(ChildGuard::new)
         .expect("start quic daemon");
-    wait_for_status(&endpoint);
+    wait_for_status_with_token(&endpoint, "transport-test-token");
     thread::sleep(Duration::from_millis(200));
 
     let socks = free_addr();
     let proxy_control = free_addr();
     let proxy_control_text = proxy_control.to_string();
     let mut proxy = ssh_proxy_command()
+        .env("SSH_PROXY_LEGACY_CONTROL_TOKEN", "test-local-control")
         .args([
             "--log",
             "warn",
@@ -87,6 +90,8 @@ fn run_quic_proxy_case(remote_transport: &str, body: &'static str) {
             "unused-for-quic",
             "--listen",
             &socks.to_string(),
+            "--remote-token",
+            "transport-test-token",
             "--remote-transport",
             remote_transport,
             "--remote-quic",
@@ -119,7 +124,11 @@ fn run_quic_proxy_case(remote_transport: &str, body: &'static str) {
     let response = socks_get(socks, http);
     assert!(response.contains(body));
     if remote_transport == "quic-native" {
-        let status = raw_control_request(proxy_control, "status");
+        assert_eq!(raw_control_request(proxy_control, "status")["ok"], false);
+        let status = raw_control_request(
+            proxy_control,
+            r#"{"cmd":"status","auth_token":"test-local-control"}"#,
+        );
         assert_eq!(status["selected_protocol"], "quic-native");
         assert_eq!(status["quic_mode"], "native-per-flow");
         assert_eq!(status["quic_connection_pool_size"], 2);
@@ -142,7 +151,7 @@ fn run_quic_proxy_case(remote_transport: &str, body: &'static str) {
 
     let _ = proxy.kill();
     let _ = proxy.wait();
-    stop_child(daemon, &endpoint);
+    stop_child_with_token(daemon, &endpoint, "transport-test-token");
     let _ = http_handle.join();
     let _ = fs::remove_file(cert_path);
     let _ = fs::remove_file(key_path);
@@ -170,6 +179,8 @@ fn run_quic_proxy_fixed_target_case(remote_transport: &str, body: &'static str) 
             "warn",
             "node",
             "daemon",
+            "--token",
+            "transport-test-token",
             "--control",
             &endpoint,
             "--quic-transport",
@@ -188,7 +199,7 @@ fn run_quic_proxy_fixed_target_case(remote_transport: &str, body: &'static str) 
         .spawn()
         .map(ChildGuard::new)
         .expect("start quic fixed daemon");
-    wait_for_status(&endpoint);
+    wait_for_status_with_token(&endpoint, "transport-test-token");
     thread::sleep(Duration::from_millis(200));
 
     let (http, http_handle) = start_http_server_many(body, 20);
@@ -202,6 +213,8 @@ fn run_quic_proxy_fixed_target_case(remote_transport: &str, body: &'static str) 
             "unused-for-quic-fixed",
             "--listen",
             &socks.to_string(),
+            "--remote-token",
+            "transport-test-token",
             "--remote-transport",
             remote_transport,
             "--remote-quic",
@@ -236,7 +249,7 @@ fn run_quic_proxy_fixed_target_case(remote_transport: &str, body: &'static str) 
 
     let _ = proxy.kill();
     let _ = proxy.wait();
-    stop_child(daemon, &endpoint);
+    stop_child_with_token(daemon, &endpoint, "transport-test-token");
     let _ = http_handle.join();
     let _ = fs::remove_file(cert_path);
     let _ = fs::remove_file(key_path);
@@ -558,6 +571,8 @@ fn run_tls_proxy_case(remote_transport: &str, body: &'static str) {
             "warn",
             "node",
             "daemon",
+            "--token",
+            "transport-test-token",
             "--control",
             &endpoint,
             "--tls-transport",
@@ -576,7 +591,7 @@ fn run_tls_proxy_case(remote_transport: &str, body: &'static str) {
         .spawn()
         .map(ChildGuard::new)
         .expect("start tls daemon");
-    wait_for_status(&endpoint);
+    wait_for_status_with_token(&endpoint, "transport-test-token");
     wait_tcp(tls);
 
     let socks = free_addr();
@@ -588,6 +603,8 @@ fn run_tls_proxy_case(remote_transport: &str, body: &'static str) {
             "unused-for-tls",
             "--listen",
             &socks.to_string(),
+            "--remote-token",
+            "transport-test-token",
             "--remote-transport",
             remote_transport,
             "--remote-tls",
@@ -614,7 +631,7 @@ fn run_tls_proxy_case(remote_transport: &str, body: &'static str) {
 
     let _ = proxy.kill();
     let _ = proxy.wait();
-    stop_child(daemon, &endpoint);
+    stop_child_with_token(daemon, &endpoint, "transport-test-token");
     let _ = http_handle.join();
     let _ = fs::remove_file(cert_path);
     let _ = fs::remove_file(key_path);

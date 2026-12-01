@@ -130,7 +130,7 @@ impl PeerLifecycleReport {
     }
 
     pub(crate) fn to_redacted_value(&self) -> Value {
-        redact_value(&serde_json::to_value(self).unwrap_or_else(|_| Value::Null))
+        redact_value(&serde_json::to_value(self).unwrap_or(Value::Null))
     }
 }
 
@@ -193,9 +193,7 @@ mod tests {
             "ssh_proxy",
             crate::peer_lifecycle::service_provider::ServiceProviderKind::SystemdUser,
             "ssh_proxy",
-            None,
-            None,
-            None,
+            Default::default(),
             "$HOME/.ssh_proxy",
         );
         let mut report = PeerLifecycleReport::new(

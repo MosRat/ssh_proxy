@@ -12,6 +12,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "bench-command-args.ps1")
 
 function Import-LocalBenchEnv {
     $path = Join-Path $PSScriptRoot "bench.local.ps1"
@@ -158,12 +159,17 @@ function Stop-ProcessQuiet {
     }
 }
 
+function Quote-RemoteShellValue {
+    param([string]$Value)
+    return "'" + ($Value -replace "'", "'\''") + "'"
+}
+
 function Invoke-Remote {
     param([string]$Target, [string]$Command, [int]$TimeoutSeconds = $RemoteCommandTimeout)
     $tmpOut = Join-Path $work "ssh-$($Target -replace '[^A-Za-z0-9_.-]', '_')-$(Get-Random).out"
     $tmpErr = Join-Path $work "ssh-$($Target -replace '[^A-Za-z0-9_.-]', '_')-$(Get-Random).err"
-    $sshArgs = (Get-SshOptions) + @($Target, $Command)
-    $proc = Start-Process -FilePath "ssh.exe" -ArgumentList $sshArgs -PassThru -WindowStyle Hidden `
+    $sshArgs = (Get-SshOptions) + @("--", $Target, $Command)
+    $proc = Start-Process -FilePath "ssh.exe" -ArgumentList (Join-WindowsCommandArguments $sshArgs) -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr
     if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
         Stop-ProcessQuiet $proc
@@ -182,7 +188,7 @@ function Invoke-Remote {
 function Measure-RemoteCurl {
     param([string]$Target, [int]$RemotePort, [string]$Case)
     $proxy = "${RemoteProxyScheme}://127.0.0.1:$RemotePort"
-    $warm = "curl -fsSL --proxy '$proxy' --max-time 15 -o /dev/null -w '%{http_code} %{time_total}\n' '$ReadinessUrl'"
+    $warm = "curl -fsSL --proxy $(Quote-RemoteShellValue $proxy) --max-time 15 -o /dev/null -w '%{http_code} %{time_total}\n' -- $(Quote-RemoteShellValue $ReadinessUrl)"
     $ready = $false
     $lastReadyError = $null
     for ($i = 0; $i -lt 6; $i++) {
@@ -200,14 +206,14 @@ function Measure-RemoteCurl {
         throw "remote proxy on $Target port $RemotePort never became ready: $lastReadyError"
     }
 
-    $largeCommand = "curl -fsSL --proxy '$proxy' --max-time 360 -o /dev/null '$Url'"
+    $largeCommand = "curl -fsSL --proxy $(Quote-RemoteShellValue $proxy) --max-time 360 -o /dev/null -- $(Quote-RemoteShellValue $Url)"
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     Invoke-Remote -Target $Target -Command $largeCommand -TimeoutSeconds 420 | Out-Null
     $sw.Stop()
     $largeSeconds = [Math]::Round($sw.Elapsed.TotalSeconds, 3)
 
     $remoteTmp = "/tmp/transport_bench_$stamp`_$RemotePort"
-    $concurrentCommand = "rm -rf '$remoteTmp'; mkdir -p '$remoteTmp'; i=1; while [ `$i -le $Concurrency ]; do (curl -fsSL --proxy '$proxy' --max-time 180 -r 0-1048575 -o /dev/null '$Url' && touch '$remoteTmp/ok.'`$i) & i=`$((i+1)); done; wait; count=`$(ls '$remoteTmp'/ok.* 2>/dev/null | wc -l); rm -rf '$remoteTmp'; echo `$count"
+    $concurrentCommand = "rm -rf '$remoteTmp'; mkdir -p '$remoteTmp'; i=1; while [ `$i -le $Concurrency ]; do (curl -fsSL --proxy $(Quote-RemoteShellValue $proxy) --max-time 180 -r 0-1048575 -o /dev/null -- $(Quote-RemoteShellValue $Url) && touch '$remoteTmp/ok.'`$i) & i=`$((i+1)); done; wait; count=`$(ls '$remoteTmp'/ok.* 2>/dev/null | wc -l); rm -rf '$remoteTmp'; echo `$count"
     $sw.Restart()
     $out = Invoke-Remote -Target $Target -Command $concurrentCommand -TimeoutSeconds 240
     $sw.Stop()
@@ -236,7 +242,7 @@ function Measure-SshdR {
     $proc = $null
     try {
         $proc = Start-Process -FilePath "ssh.exe" `
-            -ArgumentList (@("-N", "-R", "127.0.0.1:${remotePort}:$($upstream.host):$($upstream.port)", "-o", "ExitOnForwardFailure=yes") + (Get-SshOptions) + @($Target)) `
+            -ArgumentList (Join-WindowsCommandArguments (@("-N", "-R", "127.0.0.1:${remotePort}:$($upstream.host):$($upstream.port)", "-o", "ExitOnForwardFailure=yes") + (Get-SshOptions) + @("--", $Target))) `
             -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
         Start-Sleep -Seconds 2
         if ($proc.HasExited) {
@@ -277,7 +283,7 @@ function Measure-SpxReverse {
     $proc = $null
     try {
         $proc = Start-Process -FilePath $bin `
-            -ArgumentList @(
+            -ArgumentList (Join-WindowsCommandArguments @(
                 "--log", $LogLevel,
                 "reverse", $Target,
                 "--remote-listen", "127.0.0.1:$remotePort",
@@ -286,7 +292,7 @@ function Measure-SpxReverse {
                 "--remote-bin", $remoteBinSource,
                 "--remote-path", $remoteHelper,
                 "--accept-new"
-            ) `
+            )) `
             -PassThru -WindowStyle Hidden `
             -RedirectStandardOutput (Join-Path $work "$Target-spx-reverse.out.log") `
             -RedirectStandardError (Join-Path $work "$Target-spx-reverse.err.log")

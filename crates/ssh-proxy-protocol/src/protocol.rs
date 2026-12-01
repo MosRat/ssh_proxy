@@ -204,9 +204,7 @@ impl Frame {
             1 => {
                 let host = cursor.read_string()?;
                 let port = cursor.read_u16()?;
-                let egress_proxy = if cursor.is_empty() {
-                    None
-                } else if cursor.read_u8()? == 0 {
+                let egress_proxy = if cursor.is_empty() || cursor.read_u8()? == 0 {
                     None
                 } else {
                     Some(cursor.read_string()?)
@@ -277,12 +275,17 @@ impl FrameReader {
     where
         R: AsyncRead + Unpin,
     {
-        match reader.read_exact(&mut self.header).await {
-            Ok(_) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(err) => return Err(err).context("failed to read frame header"),
+        if reader.read(&mut self.header[..1]).await? == 0 {
+            return Ok(None);
         }
+        reader
+            .read_exact(&mut self.header[1..])
+            .await
+            .context("truncated frame header")?;
         let ty = self.header[0];
+        if !(1..=6).contains(&ty) {
+            bail!("unknown frame type: {ty}");
+        }
         let id = u32::from_be_bytes(self.header[1..5].try_into()?);
         let len = u32::from_be_bytes(self.header[5..9].try_into()?) as usize;
         if len > MAX_FRAME {
@@ -291,12 +294,26 @@ impl FrameReader {
         if ty == 3 {
             return self.read_data_frame(reader, id, len).await.map(Some);
         }
+        let max_string = u16::MAX as usize;
+        let max_payload = match ty {
+            1 => 2 * max_string + 7,
+            2 => max_string + 3,
+            4 | 6 => max_string + 2,
+            _ => MAX_FRAME,
+        };
+        if len > max_payload {
+            bail!("oversized payload for frame type {ty}");
+        }
         self.structured_payload.resize(len, 0);
         reader
             .read_exact(&mut self.structured_payload)
             .await
             .context("failed to read frame payload")?;
-        Frame::decode(ty, id, &self.structured_payload).map(Some)
+        let frame = Frame::decode(ty, id, &self.structured_payload)?;
+        if self.structured_payload.capacity() > 256 * 1024 {
+            self.structured_payload = Vec::new();
+        }
+        Ok(Some(frame))
     }
 
     async fn read_data_frame<R>(&mut self, reader: &mut R, id: u32, len: usize) -> Result<Frame>

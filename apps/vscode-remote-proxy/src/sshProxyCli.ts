@@ -10,6 +10,7 @@ import {
   formatSshProxyCommand,
   normalizeSshProxyExecutable,
   parseSshProxyJson,
+  redactSshProxyText,
   summarizeSshProxyOutput,
 } from './sshProxyCliUtils';
 import {
@@ -224,7 +225,7 @@ export class SshProxyCli {
       });
       child.stdin.once('error', (error: NodeJS.ErrnoException) => {
         if (!settled && error.code !== 'EPIPE') {
-          this.output.appendLine(`${label} stdin error: ${error.message}`);
+          this.output.appendLine(redactSshProxyText(`${label} stdin error: ${error.message}`));
         }
       });
       if (input !== undefined) {
@@ -248,7 +249,7 @@ export async function findAvailableSshProxyCli(
 ): Promise<AvailableSshProxyCli | undefined> {
   const candidates = resolveSshProxyExecutableCandidates(configured, options);
   for (const discovery of candidates) {
-    output.appendLine(`Checking ${describeSshProxyDiscovery(discovery)}`);
+    output.appendLine(redactSshProxyText(`Checking ${describeSshProxyDiscovery(discovery)}`));
     const cli = new SshProxyCli(discovery.executable, output);
     if (await cli.available()) {
       return { cli, discovery, candidates };

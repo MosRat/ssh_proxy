@@ -87,9 +87,14 @@ fn copy_store_file(
             dst.display()
         );
     }
-    std::fs::copy(&src, &dst)
-        .with_context(|| format!("failed to copy {} to {}", src.display(), dst.display()))?;
-    io::set_file_private(&dst, secret)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(store)?;
+    std::io::copy(&mut std::fs::File::open(&src)?, tmp.as_file_mut())?;
+    io::set_file_private(tmp.path(), secret)?;
+    if overwrite {
+        tmp.persist(&dst)?;
+    } else {
+        tmp.persist_noclobber(&dst)?;
+    }
     Ok(Some(dst))
 }
 

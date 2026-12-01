@@ -1,34 +1,10 @@
-use std::net::SocketAddr;
-
 use anyhow::{Error, Result, bail};
 use ssh_proxy_route::{RemoteUseConnectMode, RemoteUseInput};
 
 use crate::{cli, config, peer_lifecycle};
 
-pub(crate) use peer_lifecycle::connection::TransportSelection;
+pub(crate) use peer_lifecycle::connection::transport_selection_policy;
 pub(crate) use ssh_proxy_route::{RemoteUseDecision, RemoteUsePlan};
-
-pub(crate) fn transport_selection_policy(
-    args: &cli::RouteArgs,
-    profile: Option<&config::ProxyProfile>,
-    defaults: &config::ProxyProfile,
-    remote_quic: Option<SocketAddr>,
-    remote_tls: Option<SocketAddr>,
-    allow_plain_tcp: bool,
-    remote_side_listens: bool,
-    persistent_peer_ready: bool,
-) -> Result<TransportSelection> {
-    peer_lifecycle::connection::transport_selection_policy(
-        args,
-        profile,
-        defaults,
-        remote_quic,
-        remote_tls,
-        allow_plain_tcp,
-        remote_side_listens,
-        persistent_peer_ready,
-    )
-}
 
 pub(crate) fn route_deploy_mode(
     args: &cli::RouteArgs,
@@ -54,13 +30,12 @@ pub(crate) fn remote_use_decision(
     let decision = ssh_proxy_route::decide_remote_use(&input).map_err(Error::msg)?;
     if matches!(args.connect_mode, cli::RouteConnectMode::Auto)
         && matches!(decision.plan, RemoteUsePlan::ReverseLink)
+        && let Some(err) = decision.fallback_reason.as_deref()
     {
-        if let Some(err) = decision.fallback_reason.as_deref() {
-            tracing::info!(
-                error = %err,
-                "direct remote-uses-local peer transport is unavailable; using local-initiated reverse link"
-            );
-        }
+        tracing::info!(
+            error = %err,
+            "direct remote-uses-local peer transport is unavailable; using local-initiated reverse link"
+        );
     }
     Ok(decision)
 }
@@ -69,7 +44,7 @@ pub(crate) fn remote_use_decision(
 pub(crate) fn local_peer_addr(
     args: &cli::RouteArgs,
     config: &config::AppConfig,
-) -> Result<SocketAddr> {
+) -> Result<std::net::SocketAddr> {
     let input = remote_use_input(args, config);
     ssh_proxy_route::resolve_remote_use_local_peer(&input).map_err(Error::msg)
 }

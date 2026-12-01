@@ -30,6 +30,14 @@ pub enum HttpResponseBodyMode {
 
 impl HttpRequest {
     pub async fn read_from(stream: &mut TcpStream) -> Result<Self> {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            Self::read_request(stream),
+        )
+        .await?
+    }
+
+    async fn read_request(stream: &mut TcpStream) -> Result<Self> {
         let mut bytes = Vec::new();
         let mut buf = [0_u8; 1024];
         loop {
@@ -47,8 +55,12 @@ impl HttpRequest {
         }
         let header_end =
             http_header_end(&bytes).ok_or_else(|| anyhow!("missing HTTP header terminator"))?;
+        if header_end > 64 * 1024 {
+            bail!("HTTP proxy request headers too large");
+        }
         let headers = std::str::from_utf8(&bytes[..header_end])
             .context("HTTP proxy headers are not utf-8")?;
+        validate_head(headers)?;
         let mut lines = headers.split("\r\n");
         let request_line = lines
             .next()
@@ -106,6 +118,7 @@ pub fn rewrite_response_head_for_proxy_close(
     head: &[u8],
 ) -> Result<(Vec<u8>, HttpResponseBodyMode)> {
     let headers = std::str::from_utf8(head).context("HTTP proxy response headers are not utf-8")?;
+    validate_head(headers)?;
     let mut lines = headers.split("\r\n");
     let status_line = lines
         .next()
@@ -161,6 +174,55 @@ pub fn http_header_end(bytes: &[u8]) -> Option<usize> {
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
         .map(|pos| pos + 4)
+}
+
+fn validate_head(head: &str) -> Result<()> {
+    let mut lines = head.split("\r\n");
+    if lines
+        .clone()
+        .any(|line| line.bytes().any(|b| (b < 32 && b != b'\t') || b == 127))
+    {
+        bail!("invalid control character in HTTP headers");
+    }
+    lines.next();
+    let mut length = None;
+    let mut transfer = false;
+    for line in lines.take_while(|line| !line.is_empty()) {
+        let (name, value) = line.split_once(':').context("malformed HTTP header")?;
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_\x60|~".contains(&b))
+        {
+            bail!("invalid HTTP field name");
+        }
+        let value = value.trim_matches([' ', '\t']);
+        if name.eq_ignore_ascii_case("content-length") {
+            if !value.bytes().all(|b| b.is_ascii_digit()) {
+                bail!("invalid Content-Length");
+            }
+            let n = value.parse::<u64>()?;
+            if length.replace(n).is_some_and(|old| old != n) {
+                bail!("conflicting Content-Length");
+            }
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            if transfer || !value.eq_ignore_ascii_case("chunked") {
+                bail!("unsupported Transfer-Encoding");
+            }
+            transfer = true;
+        } else if name.eq_ignore_ascii_case("connection")
+            && value.split(',').map(str::trim).any(|v| {
+                v.eq_ignore_ascii_case("content-length")
+                    || v.eq_ignore_ascii_case("transfer-encoding")
+            })
+        {
+            bail!("Connection header names a framing field");
+        }
+    }
+    if transfer && length.is_some() {
+        bail!("ambiguous HTTP framing");
+    }
+    Ok(())
 }
 
 fn parse_response_status(status_line: &str) -> Result<u16> {
@@ -247,7 +309,7 @@ fn parse_absolute_http_target(target: &str) -> Option<AbsoluteTarget> {
 }
 
 fn parse_host_port(authority: &str, default_port: u16) -> Result<(String, u16)> {
-    if authority.is_empty() {
+    if authority.is_empty() || authority.starts_with(':') || authority.starts_with("[]") {
         bail!("empty HTTP authority");
     }
     if let Some(rest) = authority.strip_prefix('[') {

@@ -21,7 +21,7 @@ impl Drop for Stream {
         }
         self.state
             .active_quic_flows
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_sub(1)
             })
             .ok();

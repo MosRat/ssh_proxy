@@ -63,16 +63,27 @@ pub(crate) fn persistent_peer_ready(peer: Option<&config::PeerRecord>) -> bool {
     })
 }
 
+pub(crate) struct TransportAvailability {
+    pub(crate) remote_quic: Option<SocketAddr>,
+    pub(crate) remote_tls: Option<SocketAddr>,
+    pub(crate) allow_plain_tcp: bool,
+    pub(crate) remote_side_listens: bool,
+    pub(crate) persistent_peer_ready: bool,
+}
+
 pub(crate) fn transport_selection_policy(
     args: &cli::RouteArgs,
     profile: Option<&config::ProxyProfile>,
     defaults: &config::ProxyProfile,
-    remote_quic: Option<SocketAddr>,
-    remote_tls: Option<SocketAddr>,
-    allow_plain_tcp: bool,
-    remote_side_listens: bool,
-    persistent_peer_ready: bool,
+    availability: TransportAvailability,
 ) -> Result<TransportSelection> {
+    let TransportAvailability {
+        remote_quic,
+        remote_tls,
+        allow_plain_tcp,
+        remote_side_listens,
+        persistent_peer_ready,
+    } = availability;
     let selected = ssh_proxy_route::transport_selection_policy(
         &ssh_proxy_route::TransportSelectionPolicyInput {
             requested_transport: args.remote_transport.into(),
@@ -275,9 +286,19 @@ mod tests {
         let mut args = route_args();
         args.remote_transport = cli::RemoteTransport::Exec;
 
-        let selected =
-            transport_selection_policy(&args, None, &defaults, None, None, false, false, true)
-                .expect("explicit transport");
+        let selected = transport_selection_policy(
+            &args,
+            None,
+            &defaults,
+            TransportAvailability {
+                remote_quic: None,
+                remote_tls: None,
+                allow_plain_tcp: false,
+                remote_side_listens: false,
+                persistent_peer_ready: true,
+            },
+        )
+        .expect("explicit transport");
         assert_eq!(selected.transport, cli::RemoteTransport::Exec);
         assert_eq!(selected.source, "cli");
 
@@ -290,11 +311,13 @@ mod tests {
             &args,
             Some(&profile),
             &defaults,
-            Some("192.0.2.8:19083".parse().unwrap()),
-            Some("192.0.2.8:19082".parse().unwrap()),
-            false,
-            false,
-            true,
+            TransportAvailability {
+                remote_quic: Some("192.0.2.8:19083".parse().unwrap()),
+                remote_tls: Some("192.0.2.8:19082".parse().unwrap()),
+                allow_plain_tcp: false,
+                remote_side_listens: false,
+                persistent_peer_ready: true,
+            },
         )
         .expect("profile transport");
         assert_eq!(selected.transport, cli::RemoteTransport::Tcp);
@@ -304,11 +327,13 @@ mod tests {
             &args,
             None,
             &defaults,
-            Some("192.0.2.8:19083".parse().unwrap()),
-            Some("192.0.2.8:19082".parse().unwrap()),
-            false,
-            false,
-            true,
+            TransportAvailability {
+                remote_quic: Some("192.0.2.8:19083".parse().unwrap()),
+                remote_tls: Some("192.0.2.8:19082".parse().unwrap()),
+                allow_plain_tcp: false,
+                remote_side_listens: false,
+                persistent_peer_ready: true,
+            },
         )
         .expect("tls transport");
         assert_eq!(selected.transport, cli::RemoteTransport::TlsTcp);
@@ -318,24 +343,46 @@ mod tests {
             &args,
             None,
             &defaults,
-            Some("192.0.2.8:19083".parse().unwrap()),
-            None,
-            false,
-            false,
-            true,
+            TransportAvailability {
+                remote_quic: Some("192.0.2.8:19083".parse().unwrap()),
+                remote_tls: None,
+                allow_plain_tcp: false,
+                remote_side_listens: false,
+                persistent_peer_ready: true,
+            },
         )
         .expect("quic transport");
         assert_eq!(selected.transport, cli::RemoteTransport::Quic);
 
-        let selected =
-            transport_selection_policy(&args, None, &defaults, None, None, false, false, true)
-                .expect("persistent peer transport");
+        let selected = transport_selection_policy(
+            &args,
+            None,
+            &defaults,
+            TransportAvailability {
+                remote_quic: None,
+                remote_tls: None,
+                allow_plain_tcp: false,
+                remote_side_listens: false,
+                persistent_peer_ready: true,
+            },
+        )
+        .expect("persistent peer transport");
         assert_eq!(selected.transport, cli::RemoteTransport::Tcp);
         assert_eq!(selected.source, "peer-default");
 
-        let selected =
-            transport_selection_policy(&args, None, &defaults, None, None, false, false, false)
-                .expect("ssh-only transport");
+        let selected = transport_selection_policy(
+            &args,
+            None,
+            &defaults,
+            TransportAvailability {
+                remote_quic: None,
+                remote_tls: None,
+                allow_plain_tcp: false,
+                remote_side_listens: false,
+                persistent_peer_ready: false,
+            },
+        )
+        .expect("ssh-only transport");
         assert_eq!(selected.transport, cli::RemoteTransport::SshNative);
         assert_eq!(selected.source, "topology");
     }
@@ -348,15 +395,35 @@ mod tests {
             ..Default::default()
         };
 
-        let selected =
-            transport_selection_policy(&args, None, &defaults, None, None, false, false, false)
-                .expect("plain tcp disabled");
+        let selected = transport_selection_policy(
+            &args,
+            None,
+            &defaults,
+            TransportAvailability {
+                remote_quic: None,
+                remote_tls: None,
+                allow_plain_tcp: false,
+                remote_side_listens: false,
+                persistent_peer_ready: false,
+            },
+        )
+        .expect("plain tcp disabled");
         assert_eq!(selected.transport, cli::RemoteTransport::SshNative);
 
         defaults.allow_plain_tcp = Some(true);
-        let selected =
-            transport_selection_policy(&args, None, &defaults, None, None, true, false, false)
-                .expect("plain tcp enabled");
+        let selected = transport_selection_policy(
+            &args,
+            None,
+            &defaults,
+            TransportAvailability {
+                remote_quic: None,
+                remote_tls: None,
+                allow_plain_tcp: true,
+                remote_side_listens: false,
+                persistent_peer_ready: false,
+            },
+        )
+        .expect("plain tcp enabled");
         assert_eq!(selected.transport, cli::RemoteTransport::PlainTcp);
         assert_eq!(selected.source, "benchmark-tuned default");
     }

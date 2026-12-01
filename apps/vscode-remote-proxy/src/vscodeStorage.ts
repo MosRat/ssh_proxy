@@ -191,10 +191,9 @@ function extractAuthorityFromRemoteUri(uri: string): string | undefined {
   }
 
   try {
-    const parsed = new URL(uri);
-    return decodeURIComponent(parsed.hostname);
-  } catch {
     const match = /^vscode-remote:\/\/([^/]+)/.exec(uri);
     return match ? decodeURIComponent(match[1]) : undefined;
+  } catch {
+    return undefined;
   }
 }

@@ -90,8 +90,8 @@ impl RouteLinkState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "direction", rename_all = "lowercase")]
 pub(super) enum RouteSpec {
-    Forward { proxy: cli::ProxyArgs },
-    Reverse { reverse: cli::ReverseTaskArgs },
+    Forward { proxy: Box<cli::ProxyArgs> },
+    Reverse { reverse: Box<cli::ReverseTaskArgs> },
 }
 
 impl NodeManager {
@@ -111,13 +111,17 @@ impl NodeManager {
                     let config = self.config.lock().await;
                     crate::config::apply_proxy_defaults(&config, &mut args, None)?;
                 }
-                RouteSpec::Forward { proxy: args }
+                RouteSpec::Forward {
+                    proxy: Box::new(args),
+                }
             }
             "reverse" => {
                 let args = request
                     .reverse
                     .ok_or_else(|| anyhow!("reverse route requires reverse args"))?;
-                RouteSpec::Reverse { reverse: args }
+                RouteSpec::Reverse {
+                    reverse: Box::new(args),
+                }
             }
             other => bail!("unknown route direction {other:?}"),
         };
@@ -274,7 +278,7 @@ impl NodeManager {
         let link_state = match &spec {
             RouteSpec::Forward { proxy } => match proxy.remote_transport {
                 cli::RemoteTransport::SshNative => Some(RouteLinkState::SshNative(
-                    ssh_native::State::new(proxy.clone()),
+                    ssh_native::State::new(proxy.as_ref().clone()),
                 )),
                 cli::RemoteTransport::QuicNative => {
                     Some(RouteLinkState::QuicNative(quic_native::StateSlot::new()))
@@ -458,24 +462,28 @@ mod tests {
 
         assert!(route_specs_match(
             &RouteSpec::Reverse {
-                reverse: left.clone()
+                reverse: Box::new(left.clone())
             },
             &RouteSpec::Reverse {
-                reverse: right.clone()
+                reverse: Box::new(right.clone())
             },
         ));
 
         left.remote_listen = "127.0.0.1:17891".parse().unwrap();
         assert!(!route_specs_match(
-            &RouteSpec::Reverse { reverse: left },
-            &RouteSpec::Reverse { reverse: right },
+            &RouteSpec::Reverse {
+                reverse: Box::new(left)
+            },
+            &RouteSpec::Reverse {
+                reverse: Box::new(right)
+            },
         ));
     }
 
     #[test]
     fn forward_runtime_metadata_exposes_preflight_decision_chain() {
         let spec = RouteSpec::Forward {
-            proxy: proxy_args(),
+            proxy: Box::new(proxy_args()),
         };
 
         let runtime = spec.runtime_metadata();
@@ -547,7 +555,9 @@ mod tests {
             "ssh-native session pools above 2 can lose to handshake and scheduling overhead; benchmark before relying on this explicit value"
                 .to_string(),
         );
-        let spec = RouteSpec::Forward { proxy };
+        let spec = RouteSpec::Forward {
+            proxy: Box::new(proxy),
+        };
 
         let runtime = spec.runtime_metadata();
 
@@ -565,7 +575,9 @@ mod tests {
     fn forward_runtime_metadata_marks_exec_as_external_compatibility() {
         let mut proxy = proxy_args();
         proxy.remote_transport = cli::RemoteTransport::Exec;
-        let spec = RouteSpec::Forward { proxy };
+        let spec = RouteSpec::Forward {
+            proxy: Box::new(proxy),
+        };
 
         let runtime = spec.runtime_metadata();
 
@@ -584,7 +596,9 @@ mod tests {
     fn forward_runtime_metadata_explains_spx_over_ssh_mode() {
         let mut proxy = proxy_args();
         proxy.remote_transport = cli::RemoteTransport::Tcp;
-        let spec = RouteSpec::Forward { proxy };
+        let spec = RouteSpec::Forward {
+            proxy: Box::new(proxy),
+        };
 
         let runtime = spec.runtime_metadata();
 
@@ -614,7 +628,9 @@ mod tests {
         let mut proxy = proxy_args();
         proxy.remote_transport = cli::RemoteTransport::TlsTcp;
         proxy.remote_tls = Some("127.0.0.1:19443".parse().unwrap());
-        let spec = RouteSpec::Forward { proxy };
+        let spec = RouteSpec::Forward {
+            proxy: Box::new(proxy),
+        };
 
         let runtime = spec.runtime_metadata();
 
@@ -637,7 +653,9 @@ mod tests {
 
         let mut proxy = proxy_args();
         proxy.remote_transport = cli::RemoteTransport::PlainTcp;
-        let spec = RouteSpec::Forward { proxy };
+        let spec = RouteSpec::Forward {
+            proxy: Box::new(proxy),
+        };
 
         let runtime = spec.runtime_metadata();
 
@@ -658,7 +676,7 @@ mod tests {
     #[test]
     fn reverse_runtime_metadata_uses_shared_connection_decision_shape() {
         let spec = RouteSpec::Reverse {
-            reverse: reverse_args(),
+            reverse: Box::new(reverse_args()),
         };
 
         let runtime = spec.runtime_metadata();

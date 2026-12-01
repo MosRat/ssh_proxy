@@ -47,8 +47,8 @@ pub(super) async fn run_control_loop(
                         }
                     }
                     quic_native::control::RouteControlFrame::Pong { seq } => {
-                        if let Some((pending_seq, sent_at)) = pending_ping {
-                            if pending_seq == seq {
+                        if let Some((pending_seq, sent_at)) = pending_ping
+                            && pending_seq == seq {
                                 debug!(
                                     seq,
                                     pong_latency_ms = duration_millis(sent_at.elapsed()),
@@ -66,15 +66,14 @@ pub(super) async fn run_control_loop(
                                     .store(duration_millis(sent_at.elapsed()), Ordering::Relaxed);
                                 pending_ping = None;
                             }
-                        }
                     }
                     quic_native::control::RouteControlFrame::Hello(_)
                     | quic_native::control::RouteControlFrame::Welcome(_) => {}
                 }
             }
             _ = keepalive.tick() => {
-                if let Some((seq, sent_at)) = pending_ping {
-                    if sent_at.elapsed() >= CONTROL_KEEPALIVE_TIMEOUT {
+                if let Some((seq, sent_at)) = pending_ping
+                    && sent_at.elapsed() >= CONTROL_KEEPALIVE_TIMEOUT {
                         let err = format!(
                             "QUIC-native control pong {seq} timed out after {}s",
                             CONTROL_KEEPALIVE_TIMEOUT.as_secs()
@@ -84,7 +83,6 @@ pub(super) async fn run_control_loop(
                         state.control_degraded.store(true, Ordering::Relaxed);
                         return Err(anyhow!(err));
                     }
-                }
                 if pending_ping.is_none() {
                     let seq = next_ping;
                     next_ping = next_ping.saturating_add(1);

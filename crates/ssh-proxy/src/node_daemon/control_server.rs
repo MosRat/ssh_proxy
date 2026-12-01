@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time;
 use tracing::{info, warn};
 
@@ -15,7 +15,6 @@ pub(super) async fn run_control_server(
     manager: Arc<NodeManager>,
 ) -> Result<()> {
     let listener = control_socket::ControlListener::bind(&endpoint).await?;
-    let require_auth = manager.token_value().is_some();
     info!(%endpoint, "node control listener ready");
     loop {
         tokio::select! {
@@ -23,7 +22,7 @@ pub(super) async fn run_control_server(
                 let stream = accept?;
                 let manager = manager.clone();
                 tokio::spawn(async move {
-                    if let Err(err) = handle_control(stream, manager, require_auth).await {
+                    if let Err(err) = handle_control(stream, manager).await {
                         warn!(error = %err, "node control request failed");
                     }
                 });
@@ -37,7 +36,6 @@ pub(super) async fn run_control_server(
 async fn handle_control(
     stream: control_socket::ControlStream,
     manager: Arc<NodeManager>,
-    require_auth: bool,
 ) -> Result<()> {
     let mut reader = BufReader::new(stream);
     let mut command = Vec::new();
@@ -56,9 +54,7 @@ async fn handle_control(
         || command.len() > control_socket::MAX_CONTROL_REQUEST_BYTES
     {
         let response = NodeResponse::error_line("bad_request", "control request too large");
-        stream.write_all(response.as_bytes()).await?;
-        stream.shutdown().await.ok();
-        return Ok(());
+        return control_socket::write_control_response(&mut stream, &response).await;
     }
     let command = String::from_utf8(command).map_err(|_| {
         std::io::Error::new(
@@ -67,7 +63,7 @@ async fn handle_control(
         )
     })?;
     let response = match parse_request(&command) {
-        Ok(request) => match authenticate_request(&manager, &request, require_auth) {
+        Ok(request) => match authenticate_request(&manager, &request) {
             Ok(()) => match dispatch_request(manager, request).await {
                 Ok(response) => response,
                 Err(err) => NodeResponse::error_line("request_failed", err.to_string()),
@@ -76,19 +72,10 @@ async fn handle_control(
         },
         Err(err) => NodeResponse::error_line("bad_request", err.to_string()),
     };
-    stream.write_all(response.as_bytes()).await?;
-    stream.shutdown().await.ok();
-    Ok(())
+    control_socket::write_control_response(&mut stream, &response).await
 }
 
-fn authenticate_request(
-    manager: &NodeManager,
-    request: &NodeRequest,
-    require_auth: bool,
-) -> Result<()> {
-    if !require_auth {
-        return Ok(());
-    }
+fn authenticate_request(manager: &NodeManager, request: &NodeRequest) -> Result<()> {
     let expected = manager.token_value();
     let Some(expected) = expected.as_deref() else {
         return Ok(());
@@ -105,16 +92,8 @@ fn authenticate_request(
 }
 
 fn token_matches(provided: &str, expected: &str) -> bool {
-    let provided = provided.as_bytes();
-    let expected = expected.as_bytes();
-    if provided.len() != expected.len() {
-        return false;
-    }
-    provided
-        .iter()
-        .zip(expected.iter())
-        .fold(0_u8, |acc, (left, right)| acc | (left ^ right))
-        == 0
+    use subtle::ConstantTimeEq;
+    bool::from(provided.as_bytes().ct_eq(expected.as_bytes()))
 }
 
 async fn dispatch_request(manager: Arc<NodeManager>, request: NodeRequest) -> Result<String> {

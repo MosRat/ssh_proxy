@@ -125,9 +125,11 @@ mod tests {
             "ssh_proxy",
             ServiceProviderKind::SystemdUser,
             "ssh_proxy",
-            Some("unix://socket".to_string()),
-            None,
-            None,
+            crate::peer_lifecycle::spec::LocalDaemonConnection {
+                control_endpoint: Some("unix://socket".to_string()),
+                transport: None,
+                token: None,
+            },
             "$HOME/.ssh_proxy",
         );
 

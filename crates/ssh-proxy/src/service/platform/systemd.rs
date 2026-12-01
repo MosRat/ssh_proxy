@@ -228,10 +228,10 @@ pub(super) fn status_summary(plan: &ServicePlan) -> Value {
         SystemdOperation::Status,
         "ssh_proxy.service",
     ));
-    if let Ok(outcome) = native {
-        if outcome.ok {
-            return outcome.to_json();
-        }
+    if let Ok(outcome) = native
+        && outcome.ok
+    {
+        return outcome.to_json();
     }
     if plan.scope == ServiceScope::User {
         capture_command_output(

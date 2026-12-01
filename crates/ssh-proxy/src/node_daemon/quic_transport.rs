@@ -41,10 +41,14 @@ async fn handle_connection_inner(
     peer: SocketAddr,
     manager: Arc<NodeManager>,
 ) -> Result<()> {
-    let (stream, accepted, hello) =
-        accept_quic_peer_control(&connection, manager.name.clone(), SUPPORTED_QUIC_PROTOCOLS)
-            .await
-            .context("node QUIC transport handshake failed")?;
+    let (stream, accepted, hello) = accept_quic_peer_control(
+        &connection,
+        manager.name.clone(),
+        SUPPORTED_QUIC_PROTOCOLS,
+        manager.token_value().as_deref(),
+    )
+    .await
+    .context("node QUIC transport handshake failed")?;
     info!(
         %peer,
         remote_node = %hello.node,
@@ -69,14 +73,12 @@ async fn run_framed_quic(
     peer: SocketAddr,
     manager: Arc<NodeManager>,
 ) -> Result<()> {
-    manager.total_transports.fetch_add(1, Ordering::Relaxed);
-    manager.active_transports.fetch_add(1, Ordering::Relaxed);
+    let _guard = super::transport::ActiveTransportGuard::new(
+        &manager.total_transports,
+        &manager.active_transports,
+    );
     let (reader, writer) = tokio::io::split(stream);
     let result = remote::run_transport(reader, writer).await;
-    manager
-        .active_transports
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1))
-        .ok();
     result.with_context(|| format!("node QUIC framed transport failed for {peer}"))
 }
 
@@ -146,8 +148,10 @@ async fn run_native_quic_data_plane(
     manager: Arc<NodeManager>,
     route_id: String,
 ) -> Result<()> {
-    manager.total_transports.fetch_add(1, Ordering::Relaxed);
-    manager.active_transports.fetch_add(1, Ordering::Relaxed);
+    let _guard = super::transport::ActiveTransportGuard::new(
+        &manager.total_transports,
+        &manager.active_transports,
+    );
     let result = async {
         loop {
             let stream = match connection.accept_bi().await {
@@ -158,7 +162,6 @@ async fn run_native_quic_data_plane(
                 }
             };
             trace!(%peer, route_id = %route_id, "accepted QUIC-native bidi stream");
-            let peer = peer;
             let route_id = route_id.clone();
             tokio::spawn(async move {
                 if let Err(err) = handle_native_quic_stream(stream, peer, route_id).await {
@@ -169,10 +172,6 @@ async fn run_native_quic_data_plane(
         Ok::<_, anyhow::Error>(())
     }
     .await;
-    manager
-        .active_transports
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1))
-        .ok();
     result.with_context(|| format!("node QUIC-native transport failed for {peer}"))
 }
 

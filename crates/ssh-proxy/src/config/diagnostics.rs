@@ -265,13 +265,13 @@ pub(super) fn import_peer_descriptor(
 
 fn sorted_profiles(config: &AppConfig) -> Vec<(&String, &super::ProxyProfile)> {
     let mut profiles = config.profiles.iter().collect::<Vec<_>>();
-    profiles.sort_by(|(left, _), (right, _)| left.cmp(right));
+    profiles.sort_by_key(|(left, _)| *left);
     profiles
 }
 
 fn sorted_peers(config: &AppConfig) -> Vec<(&String, &PeerRecord)> {
     let mut peers = config.peers.iter().collect::<Vec<_>>();
-    peers.sort_by(|(left, _), (right, _)| left.cmp(right));
+    peers.sort_by_key(|(left, _)| *left);
     peers
 }
 

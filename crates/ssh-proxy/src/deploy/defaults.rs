@@ -133,7 +133,7 @@ async fn remote_defaults_via_admin(
     args: &cli::InstallRemoteArgs,
 ) -> Result<RemoteAdminDefaultsReport> {
     let remote_platform: RemotePlatform = args.remote_os.into();
-    let command = remote_admin_stdin_command(remote_path, remote_platform);
+    let command = remote_admin_stdin_command(remote_path, remote_platform)?;
     let intent = RemoteAdminIntent::Defaults {
         preferred_transport: args.remote_tcp,
         preferred_control: args.remote_control,

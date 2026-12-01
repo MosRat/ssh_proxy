@@ -51,8 +51,9 @@ try {
         Stop-StaleRustTestProcesses "full check"
 
         if (-not $SkipFmt) {
-            Invoke-NativeChecked "cargo fmt" { cargo fmt -- --check }
+            Invoke-NativeChecked "cargo fmt" { cargo fmt --all -- --check }
         }
+        Invoke-NativeChecked "cargo clippy" { cargo clippy --locked --workspace --all-targets -- -D warnings }
         Invoke-NativeChecked "cargo check" { cargo check --workspace }
         Invoke-NativeChecked "cargo test" { cargo test --workspace --tests }
     }
@@ -61,6 +62,7 @@ try {
         if ($InstallNodeModules -or -not (Test-Path -LiteralPath (Join-Path $extensionDir "node_modules") -PathType Container)) {
             Invoke-NativeChecked "npm ci" { npm --prefix $extensionDir ci }
         }
+        Invoke-NativeChecked "npm lint" { npm --prefix $extensionDir run lint }
         Invoke-NativeChecked "npm test" { npm --prefix $extensionDir test }
     }
 }

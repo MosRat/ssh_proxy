@@ -1,3 +1,5 @@
+import { asRecord, asString } from './jsonValues';
+import { redactSshProxyText } from './sshProxyCliUtils';
 import * as vscode from 'vscode';
 import { ForwardingBackend, ForwardingBackendStatus } from './forwardingBackend';
 import { findAvailableSshProxyCli, SshProxyCli } from './sshProxyCli';
@@ -60,6 +62,8 @@ export function isSshProxyDaemonRejectedError(error: unknown): error is SshProxy
 
 export class SshProxyKernelBackend implements ForwardingBackend {
   private readonly changeEmitter = new vscode.EventEmitter<void>();
+  private pending: Promise<void> = Promise.resolve();
+  private startup: AbortController | undefined;
   private childRouteId: string | undefined;
   private currentCliKey: string | undefined;
   private currentProxy: AppliedProxy | undefined;
@@ -111,6 +115,16 @@ export class SshProxyKernelBackend implements ForwardingBackend {
   }
 
   public async start(config: RemoteProxyConfig, sshHost: string, proxy: AppliedProxy): Promise<void> {
+    this.startup?.abort();
+    const startup = new AbortController();
+    this.startup = startup;
+    const result = this.pending.then(() => this.startSession(config, sshHost, proxy, startup.signal));
+    this.pending = result.catch(() => undefined);
+    await result;
+  }
+
+  private async startSession(config: RemoteProxyConfig, sshHost: string, proxy: AppliedProxy, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
     this.statusValue = 'starting';
     this.currentProxy = proxy;
     this.currentSshHostValue = sshHost;
@@ -120,6 +134,7 @@ export class SshProxyKernelBackend implements ForwardingBackend {
 
     try {
       const cli = await this.availableCli(config);
+      signal.throwIfAborted();
 
       const started = await cli.vscodeUpJson({
         target: sshHost,
@@ -156,7 +171,9 @@ export class SshProxyKernelBackend implements ForwardingBackend {
         proxy.workspaceId ?? sshHost,
         sshHost,
         routeState,
+        signal,
       );
+      signal.throwIfAborted();
       this.applyRouteState(proxy, this.snapshot.routeState ?? routeState);
 
       this.statusValue = 'running';
@@ -178,9 +195,16 @@ export class SshProxyKernelBackend implements ForwardingBackend {
   }
 
   public async stop(clearIntent = true): Promise<void> {
+    this.startup?.abort();
+    const result = this.pending.then(() => this.stopSession(clearIntent));
+    this.pending = result.catch(() => undefined);
+    await result;
+  }
+
+  private async stopSession(clearIntent: boolean): Promise<void> {
     const routeId = this.childRouteId;
-    if (routeId || this.currentProxy?.workspaceId || this.currentSshHostValue) {
-      try {
+    try {
+      if (routeId || this.currentProxy?.workspaceId || this.currentSshHostValue) {
         const cli = this.cliForCurrent();
         if (cli) {
           const stopped = await cli.downJson({
@@ -188,33 +212,40 @@ export class SshProxyKernelBackend implements ForwardingBackend {
             workspace: this.currentProxy?.workspaceId,
             target: this.currentSshHostValue,
           });
+          if (asRecord(stopped)?.ok === false) throw new SshProxyDaemonRejectedError(stopped);
           this.setSnapshot({ sessionStop: stopped });
           this.output.appendLine(`ssh_proxy down: ${prettyJson(stopped)}`);
         }
-      } catch (error) {
-        this.lastErrorValue = error instanceof Error ? error.message : String(error);
-        this.output.appendLine(`ssh_proxy down failed: ${this.lastErrorValue}`);
       }
-    }
-
-    if (clearIntent) {
-      this.currentProxy = undefined;
-      this.currentSshHostValue = undefined;
-      this.childRouteId = undefined;
-      this.currentCliKey = undefined;
-      this.currentCli = undefined;
-      this.currentSelectedTransport = undefined;
-      this.currentFallbackReason = undefined;
-      this.currentConnectMode = undefined;
-      this.snapshot = emptySshProxyKernelStatusSnapshot();
-      this.statusValue = 'stopped';
-      this.changeEmitter.fire();
+    } catch (error) {
+      this.lastErrorValue = redactSshProxyText(error instanceof Error ? error.message : String(error));
+      this.output.appendLine(`ssh_proxy down failed: ${this.lastErrorValue}`);
+      throw error;
+    } finally {
+      if (clearIntent) {
+        this.currentProxy = undefined;
+        this.currentSshHostValue = undefined;
+        this.childRouteId = undefined;
+        this.currentCliKey = undefined;
+        this.currentCli = undefined;
+        this.currentSelectedTransport = undefined;
+        this.currentFallbackReason = undefined;
+        this.currentConnectMode = undefined;
+        this.snapshot = emptySshProxyKernelStatusSnapshot();
+        this.statusValue = 'stopped';
+        this.changeEmitter.fire();
+      }
     }
   }
 
-  public dispose(): void {
-    void this.stop();
-    this.changeEmitter.dispose();
+  public async dispose(): Promise<void> {
+    try {
+      await this.stop();
+    } catch {
+      // stopSession logged the daemon error and cleared the local session.
+    } finally {
+      this.changeEmitter.dispose();
+    }
   }
 
   public async refreshStatus(): Promise<void> {
@@ -223,7 +254,9 @@ export class SshProxyKernelBackend implements ForwardingBackend {
     if (!cli || !workspace || !this.currentSshHostValue) {
       return;
     }
+    const startup = this.startup;
     const status = await cli.vscodeStatusJson({ workspace, target: this.currentSshHostValue }, { logCommand: false });
+    if (startup !== this.startup || startup?.signal.aborted) return;
     this.setSnapshot({ daemonStatus: status, lastRefreshAt: Date.now() });
     const record = asRecord(status);
     const job = asRecord(record?.job);
@@ -310,12 +343,15 @@ export class SshProxyKernelBackend implements ForwardingBackend {
     workspace: string,
     target: string,
     initialRouteState: SshProxyRouteState,
+    signal: AbortSignal,
   ): Promise<void> {
     const deadline = Date.now() + 120_000;
     let lastPhase = 'queued';
     let lastError: string | undefined;
     while (Date.now() <= deadline) {
+      signal.throwIfAborted();
       const status = await cli.vscodeStatusJson({ workspace, target }, { logCommand: false });
+      signal.throwIfAborted();
       this.setSnapshot({ daemonStatus: status, lastRefreshAt: Date.now() });
       const record = asRecord(status);
       const job = asRecord(record?.job);
@@ -354,19 +390,13 @@ export class SshProxyKernelBackend implements ForwardingBackend {
 
 function prettyJson(value: unknown): string {
   try {
-    return JSON.stringify(value);
+    return redactSshProxyText(JSON.stringify(value));
   } catch {
-    return String(value);
+    return redactSshProxyText(String(value));
   }
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
 
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

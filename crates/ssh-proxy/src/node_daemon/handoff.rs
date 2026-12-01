@@ -106,7 +106,7 @@ pub(super) async fn wait_remote_port_ready(
     config: &config::AppConfig,
     spec: &ProxySessionSpec,
     budget: Duration,
-) -> Result<HandoffProbeStatus, HandoffProbeFailure> {
+) -> Result<HandoffProbeStatus, Box<HandoffProbeFailure>> {
     let host = spec.remote_bind.to_string();
     let port = spec.remote_port_policy.preferred;
     let install_args = remote_ssh::install_args_from_spec(config, spec).map_err(|err| {
@@ -233,10 +233,10 @@ async fn verify_proxy_fingerprint(mut stream: ssh_client::SshStream) -> Result<(
             break;
         }
         response.extend_from_slice(&buf[..n]);
-        if let Some(header_end) = http_header_end(&response) {
-            if response.len() >= header_end + PROXY_FINGERPRINT_BODY.len() {
-                break;
-            }
+        if let Some(header_end) = http_header_end(&response)
+            && response.len() >= header_end + PROXY_FINGERPRINT_BODY.len()
+        {
+            break;
         }
         if response.len() > 1024 {
             break;
@@ -281,13 +281,13 @@ fn failure(
     message: String,
     attempts: u32,
     latency: Option<Duration>,
-) -> HandoffProbeFailure {
+) -> Box<HandoffProbeFailure> {
     let blocker = blocker.into();
-    HandoffProbeFailure {
-        blocker: blocker.clone(),
+    Box::new(HandoffProbeFailure {
+        blocker,
         status: HandoffProbeStatus::failed(attempts, message.clone(), latency),
         message,
-    }
+    })
 }
 
 fn now_unix() -> u64 {

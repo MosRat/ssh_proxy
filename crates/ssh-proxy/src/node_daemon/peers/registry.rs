@@ -7,7 +7,7 @@ use super::compatibility;
 
 pub(super) fn peers_response(config: &config::AppConfig) -> Value {
     let mut peers = config.peers.iter().collect::<Vec<_>>();
-    peers.sort_by(|(left, _), (right, _)| left.cmp(right));
+    peers.sort_by_key(|(left, _)| *left);
     let peers = peers
         .into_iter()
         .map(|(alias, peer)| {

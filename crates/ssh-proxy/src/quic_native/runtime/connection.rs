@@ -70,6 +70,11 @@ pub(super) async fn connect_worker(
         control_open_latency_ms = duration_millis(control_open_started.elapsed()),
         "opened QUIC-native control stream"
     );
+    ssh_proxy_transport::remote_helper::client::send_transport_token(
+        &mut control,
+        args.remote_token.as_deref(),
+    )
+    .await?;
     peer_transport::client_handshake(
         &mut control,
         local_node_name(),

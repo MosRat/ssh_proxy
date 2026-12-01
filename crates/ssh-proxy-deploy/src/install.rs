@@ -5,7 +5,7 @@ use ssh_proxy_core::{
     model::{PersistenceMode, RemotePlatform},
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RemoteInstallPlan {
     pub ssh: SshTargetIntent,
     pub remote_platform: RemotePlatform,
@@ -20,6 +20,11 @@ pub struct RemoteInstallPlan {
     pub remote_tls_cert: Option<String>,
     pub remote_tls_key: Option<String>,
     pub remote_tls_client_ca: Option<String>,
+}
+impl std::fmt::Debug for RemoteInstallPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteInstallPlan").finish_non_exhaustive()
+    }
 }
 
 impl RemoteInstallPlan {

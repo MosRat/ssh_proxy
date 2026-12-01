@@ -24,12 +24,13 @@ pub use remote_admin::{
 pub use remote_setup::{
     RemoteArtifactIntent, RemoteArtifactKind, RemoteSetupExecutionPlan, RemoteSetupPayloadInput,
     RemoteSetupPlan, RemoteSetupScriptIntent, build_proxy_env, build_remote_setup_payload,
+    validate_remote_setup_path,
 };
 pub use remote_setup_scripts::{
     build_cleanup_script_with_git, build_git_config_script, build_server_env_setup_content,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RemoteInstallResult {
     pub target: String,
     pub remote_node_id: Option<String>,
@@ -44,8 +45,14 @@ pub struct RemoteInstallResult {
     pub descriptor: Option<Value>,
     pub install_report: Option<Value>,
 }
+impl std::fmt::Debug for RemoteInstallResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteInstallResult")
+            .finish_non_exhaustive()
+    }
+}
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RemoteDescriptorResult {
     pub target: String,
     pub remote_path: String,
@@ -56,8 +63,14 @@ pub struct RemoteDescriptorResult {
     pub remote_token: Option<String>,
     pub descriptor: Value,
 }
+impl std::fmt::Debug for RemoteDescriptorResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteDescriptorResult")
+            .finish_non_exhaustive()
+    }
+}
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RemoteTokenRotateResult {
     pub target: String,
     pub remote_path: String,
@@ -69,6 +82,12 @@ pub struct RemoteTokenRotateResult {
     pub token_metadata: Option<TokenMetadata>,
     pub descriptor: Option<Value>,
     pub response: Value,
+}
+impl std::fmt::Debug for RemoteTokenRotateResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteTokenRotateResult")
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]

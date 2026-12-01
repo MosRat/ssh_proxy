@@ -1,6 +1,9 @@
 use std::{
     ffi::{OsStr, OsString},
-    os::windows::ffi::OsStrExt,
+    os::windows::{
+        ffi::OsStrExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
     path::Path,
     thread,
     time::Duration,
@@ -18,7 +21,7 @@ use ssh_proxy_platform::windows_service::{
     service_manager::{ServiceManager, ServiceManagerAccess},
 };
 use ssh_proxy_platform::windows_sys::Win32::{
-    Foundation::{CloseHandle, GetLastError},
+    Foundation::{GetLastError, WAIT_FAILED, WAIT_OBJECT_0},
     System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject},
     UI::{
         Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW},
@@ -460,13 +463,15 @@ fn run_elevated_process(exe: &Path, args: &[String]) -> Result<u32> {
     let verb = wide("runas");
     let file = wide_os(exe.as_os_str());
     let parameters = wide(&join_windows_args(args));
-    let mut info = SHELLEXECUTEINFOW::default();
-    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-    info.fMask = SEE_MASK_NOCLOSEPROCESS;
-    info.lpVerb = verb.as_ptr();
-    info.lpFile = file.as_ptr();
-    info.lpParameters = parameters.as_ptr();
-    info.nShow = SW_HIDE;
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: verb.as_ptr(),
+        lpFile: file.as_ptr(),
+        lpParameters: parameters.as_ptr(),
+        nShow: SW_HIDE,
+        ..Default::default()
+    };
     let launched = unsafe { ShellExecuteExW(&mut info) };
     if launched == 0 {
         let code = unsafe { GetLastError() };
@@ -475,17 +480,24 @@ fn run_elevated_process(exe: &Path, args: &[String]) -> Result<u32> {
         }
         bail!("ShellExecuteW runas failed with Windows error {code}");
     }
-    unsafe {
-        WaitForSingleObject(info.hProcess, INFINITE);
-        let mut exit_code = 1_u32;
-        if GetExitCodeProcess(info.hProcess, &mut exit_code) == 0 {
-            let code = GetLastError();
-            CloseHandle(info.hProcess);
-            bail!("GetExitCodeProcess failed with Windows error {code}");
+    anyhow::ensure!(
+        !info.hProcess.is_null(),
+        "ShellExecuteExW returned no process handle"
+    );
+    // SEE_MASK_NOCLOSEPROCESS transfers ownership of this process handle to us.
+    let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
+    match unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) } {
+        WAIT_OBJECT_0 => {}
+        WAIT_FAILED => {
+            return Err(std::io::Error::last_os_error()).context("waiting for elevated process");
         }
-        CloseHandle(info.hProcess);
-        Ok(exit_code)
+        other => bail!("unexpected wait result for elevated process: {other}"),
     }
+    let mut exit_code = 0;
+    if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut exit_code) } == 0 {
+        return Err(std::io::Error::last_os_error()).context("reading elevated process exit code");
+    }
+    Ok(exit_code)
 }
 
 fn run_powershell_elevated(exe: &Path, service_args: &[String]) -> Result<u32> {

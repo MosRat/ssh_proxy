@@ -1,3 +1,4 @@
+import { asRecord, asString } from './jsonValues';
 import { AppliedProxy, SshProxyConnectMode } from './types';
 
 export interface SshProxyRouteState {
@@ -139,14 +140,7 @@ function hashTarget(value: string): string {
   return hash.toString(16);
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
 
 function asArray(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : [];
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }

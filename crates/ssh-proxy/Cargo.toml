@@ -5,7 +5,6 @@ edition.workspace = true
 description.workspace = true
 license.workspace = true
 readme.workspace = true
-homepage.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -14,7 +13,10 @@ categories.workspace = true
 anyhow.workspace = true
 bytes.workspace = true
 clap.workspace = true
-directories.workspace = true
+tempfile = "3"
+hex = "0.4"
+subtle = "2"
+ed25519-dalek = "3"
 dirs.workspace = true
 getrandom.workspace = true
 mimalloc.workspace = true
@@ -34,11 +36,14 @@ ssh-proxy-route.workspace = true
 ssh-proxy-service.workspace = true
 ssh-proxy-ssh.workspace = true
 ssh-proxy-transport.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 whoami.workspace = true
+
+[target."cfg(unix)".dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 rcgen.workspace = true

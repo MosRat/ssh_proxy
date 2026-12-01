@@ -102,10 +102,10 @@ impl AsyncWrite for QuicBiStream {
         let poll = Pin::new(&mut self.send)
             .poll_write(cx, buf)
             .map_err(quic_write_error);
-        if let Poll::Ready(Ok(written)) = poll {
-            if written > 0 {
-                self.first_byte_recorded.store(true, Ordering::Relaxed);
-            }
+        if let Poll::Ready(Ok(written)) = poll
+            && written > 0
+        {
+            self.first_byte_recorded.store(true, Ordering::Relaxed);
         }
         poll
     }

@@ -12,6 +12,7 @@ mod cli;
 mod control_socket;
 mod diagnostics;
 mod install_report;
+mod legacy_control;
 mod logging;
 mod node_daemon;
 mod paths;
@@ -41,7 +42,7 @@ async fn async_main(cli: cli::Cli) -> Result<()> {
     match cli.command {
         cli::Commands::Proxy(mut args) => {
             config::apply_proxy_defaults(&app_config, &mut args, None)?;
-            controller::run(args).await
+            controller::run(*args).await
         }
         cli::Commands::Route(args) => route::run(args, app_config).await,
         cli::Commands::Reverse(args) => reverse::run(args, app_config).await,

@@ -79,9 +79,12 @@ impl fmt::Display for ControlEndpoint {
 pub enum ControlListener {
     Tcp(TcpListener),
     #[cfg(unix)]
-    Unix(tokio::net::UnixListener),
+    Unix(tokio::net::UnixListener, std::fs::File),
     #[cfg(windows)]
-    NamedPipe(String),
+    NamedPipe(
+        String,
+        tokio::sync::Mutex<tokio::net::windows::named_pipe::NamedPipeServer>,
+    ),
 }
 
 pub enum ControlStream {
@@ -104,27 +107,63 @@ impl ControlListener {
             }
             #[cfg(unix)]
             ControlEndpoint::Unix(path) => {
-                if let Some(parent) = path.parent() {
-                    tokio::fs::create_dir_all(parent).await.with_context(|| {
-                        format!("failed to create control socket dir {}", parent.display())
-                    })?;
+                use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+                let parent = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(std::path::Path::new("."));
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(parent)?;
+                let dir = std::fs::symlink_metadata(parent)?;
+                // SAFETY: geteuid takes no arguments and has no preconditions.
+                if !dir.is_dir()
+                    || dir.uid() != unsafe { libc::geteuid() }
+                    || dir.mode() & 0o022 != 0
+                {
+                    bail!(
+                        "control socket needs an owner-controlled directory: {}",
+                        parent.display()
+                    );
                 }
-                if path.exists() {
-                    std::fs::remove_file(path).with_context(|| {
-                        format!("failed to remove stale control socket {}", path.display())
-                    })?;
+                let mut lock_name = path.as_os_str().to_owned();
+                lock_name.push(".lock");
+                let lock = std::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(lock_name)?;
+                lock.try_lock()
+                    .context("control socket is already in use")?;
+                if let Ok(meta) = std::fs::symlink_metadata(path) {
+                    if !meta.file_type().is_socket() {
+                        bail!("control endpoint is not a socket");
+                    }
+                    match tokio::net::UnixStream::connect(path).await {
+                        Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => {
+                            std::fs::remove_file(path)?
+                        }
+                        _ => bail!("control socket is in use"),
+                    }
                 }
-                Ok(Self::Unix(
-                    tokio::net::UnixListener::bind(path).with_context(|| {
-                        format!("failed to bind unix control socket {}", path.display())
-                    })?,
-                ))
+                // Publish the socket only after its access mode has been applied.
+                let mut staging = tempfile::Builder::new();
+                staging.permissions(std::fs::Permissions::from_mode(0o700));
+                let dir = staging.tempdir_in(parent)?;
+                let pending = dir.path().join("s");
+                let listener = tokio::net::UnixListener::bind(&pending)?;
+                std::fs::set_permissions(&pending, std::fs::Permissions::from_mode(0o600))?;
+                std::fs::rename(pending, path)?;
+                Ok(Self::Unix(listener, lock))
             }
             #[cfg(windows)]
             ControlEndpoint::NamedPipe(path) => {
-                let server = create_named_pipe_server(path)?;
-                drop(server);
-                Ok(Self::NamedPipe(path.clone()))
+                let server = windows_pipe::create_server(path, true)?;
+                Ok(Self::NamedPipe(
+                    path.clone(),
+                    tokio::sync::Mutex::new(server),
+                ))
             }
         }
     }
@@ -136,18 +175,22 @@ impl ControlListener {
                 Ok(ControlStream::Tcp(stream))
             }
             #[cfg(unix)]
-            Self::Unix(listener) => {
+            Self::Unix(listener, _) => {
                 let (stream, _) = listener.accept().await?;
                 Ok(ControlStream::Unix(stream))
             }
             #[cfg(windows)]
-            Self::NamedPipe(path) => {
-                let server = create_named_pipe_server(path)?;
+            Self::NamedPipe(path, pending) => {
+                let mut server = pending.lock().await;
                 server
                     .connect()
                     .await
                     .with_context(|| format!("failed to accept named pipe client {path}"))?;
-                Ok(ControlStream::NamedPipeServer(server))
+                let next = windows_pipe::create_server(path, false)?;
+                Ok(ControlStream::NamedPipeServer(std::mem::replace(
+                    &mut *server,
+                    next,
+                )))
             }
         }
     }
@@ -266,13 +309,6 @@ impl AsyncWrite for ControlStream {
 }
 
 #[cfg(windows)]
-fn create_named_pipe_server(
-    path: &str,
-) -> Result<tokio::net::windows::named_pipe::NamedPipeServer> {
-    windows_pipe::create_server(path)
-}
-
-#[cfg(windows)]
 fn pipe_path(name: &str) -> String {
     if name.starts_with(r"\\.\pipe\") {
         name.to_string()
@@ -294,10 +330,10 @@ pub fn default_endpoint_string() -> String {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        if let Ok(home) = ssh_proxy_config::paths::app_home() {
-            if std::env::var_os("SSH_PROXY_HOME").is_some() {
-                return format!("unix://{}/control.sock", home.display());
-            }
+        if std::env::var_os("SSH_PROXY_HOME").is_some()
+            && let Ok(home) = ssh_proxy_config::paths::app_home()
+        {
+            return format!("unix://{}/control.sock", home.display());
         }
         if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
             return format!("unix://{runtime_dir}/ssh_proxy.sock");
@@ -310,16 +346,16 @@ pub fn default_endpoint_string() -> String {
     }
     #[cfg(target_os = "macos")]
     {
-        if let Ok(home) = ssh_proxy_config::paths::app_home() {
-            if std::env::var_os("SSH_PROXY_HOME").is_some() {
-                return format!("unix://{}/control.sock", home.display());
-            }
+        if std::env::var_os("SSH_PROXY_HOME").is_some()
+            && let Ok(home) = ssh_proxy_config::paths::app_home()
+        {
+            return format!("unix://{}/control.sock", home.display());
         }
         if let Some(home) = dirs::home_dir() {
             return format!("unix://{}/.ssh_proxy/control.sock", home.display());
         }
         let user = endpoint_user_component();
-        format!("unix:///tmp/ssh_proxy-{user}.sock")
+        format!("unix:///tmp/ssh_proxy-{user}/control.sock")
     }
 }
 

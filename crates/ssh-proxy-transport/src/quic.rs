@@ -45,8 +45,12 @@ pub async fn connect_client(
 ) -> Result<ClientQuicConnection> {
     let timeout = timeout.max(Duration::from_millis(1));
     let label = label.into();
-    let mut endpoint = quinn::Endpoint::client(SocketAddr::from(([0, 0, 0, 0], 0)))
-        .context("failed to create QUIC client endpoint")?;
+    let mut endpoint = quinn::Endpoint::client(if addr.is_ipv6() {
+        SocketAddr::from(([0u16; 8], 0))
+    } else {
+        SocketAddr::from(([0u8; 4], 0))
+    })
+    .context("failed to create QUIC client endpoint")?;
     endpoint.set_default_client_config(peer_transport::quic_client_config(roots, options)?);
     let connecting = endpoint
         .connect(addr, server_name)

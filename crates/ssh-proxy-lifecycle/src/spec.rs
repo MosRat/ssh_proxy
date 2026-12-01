@@ -81,6 +81,10 @@ impl PeerLifecycleSpec {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the public lifecycle constructor signature."
+    )]
     pub fn local_daemon(
         target: impl Into<String>,
         binary_path: impl Into<String>,

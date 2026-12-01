@@ -18,13 +18,13 @@ pub(crate) async fn refresh_remote_peer_descriptor(
     } else {
         default_persistent_remote_path(&client, args.remote_os).await?
     };
-    let command = remote_node_control_command(
+    let (command, stdin) = remote_node_control_command(
         &remote_path,
         args.remote_control,
         args.remote_token.as_deref(),
         "descriptor",
     );
-    let output = client.exec_output(command).await?;
+    let output = client.exec_output_with_stdin(command, Some(stdin)).await?;
     let descriptor: Value = serde_json::from_str(&output)
         .with_context(|| format!("failed to parse remote descriptor from {}", args.target))?;
     if descriptor["ok"] != true {
@@ -50,13 +50,13 @@ pub(super) async fn wait_remote_peer_descriptor(
 ) -> Result<Value> {
     let deadline = Instant::now() + Duration::from_secs(12);
     loop {
-        let command = remote_node_control_command(
+        let (command, stdin) = remote_node_control_command(
             remote_path,
             args.remote_control,
             args.remote_token.as_deref(),
             "descriptor",
         );
-        let last_error = match client.exec_output(command).await {
+        let last_error = match client.exec_output_with_stdin(command, Some(stdin)).await {
             Ok(output) => match serde_json::from_str::<Value>(&output) {
                 Ok(descriptor) if descriptor["ok"] == true => {
                     apply_descriptor_to_install_args(&descriptor, args);

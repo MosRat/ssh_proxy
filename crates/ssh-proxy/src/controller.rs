@@ -287,6 +287,7 @@ impl SharedState {
 
     pub async fn bridge(&self) -> Result<BridgeSelection> {
         loop {
+            let changed = self.notify.notified();
             let available = {
                 let slots = self.bridge_slots.read().await;
                 let workers = self.bridge_workers.read().await;
@@ -322,7 +323,7 @@ impl SharedState {
                 bail!("remote bridge is not connected");
             }
             tokio::select! {
-                _ = self.notify.notified() => {}
+                _ = changed => {}
                 _ = self.shutdown_notified() => bail!("proxy is shutting down"),
             }
         }
@@ -331,6 +332,7 @@ impl SharedState {
     async fn wait_for_initial_bridge(&self, timeout: Duration) -> Result<()> {
         let wait = async {
             loop {
+                let changed = self.notify.notified();
                 if self.active_bridge_count().await > 0 {
                     return Ok(());
                 }
@@ -347,7 +349,7 @@ impl SharedState {
                     bail!("{detail}");
                 }
                 tokio::select! {
-                    _ = self.notify.notified() => {}
+                    _ = changed => {}
                     _ = self.shutdown_notified() => bail!("proxy is shutting down"),
                 }
             }
@@ -377,7 +379,7 @@ impl SharedState {
 
     pub fn record_tcp_close(&self) {
         self.active_tcp
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1))
             .ok();
     }
 
@@ -391,7 +393,7 @@ impl SharedState {
         if let Some(counters) = self.bridge_worker_counters.get(slot) {
             counters
                 .active_streams
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1))
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1))
                 .ok();
         }
     }
@@ -459,16 +461,13 @@ impl SharedState {
     }
 
     fn request_shutdown(&self) {
-        self.shutdown.store(true, Ordering::Relaxed);
+        self.shutdown.store(true, Ordering::Release);
         self.shutdown_notify.notify_waiters();
         self.notify.notify_waiters();
     }
 
     async fn shutdown_notified(&self) {
-        let notified = self.shutdown_notify.notified();
-        if !self.shutdown.load(Ordering::Relaxed) {
-            notified.await;
-        }
+        crate::control_socket::wait_for_shutdown(&self.shutdown, &self.shutdown_notify).await;
     }
 }
 

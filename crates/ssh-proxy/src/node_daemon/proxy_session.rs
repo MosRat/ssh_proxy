@@ -38,26 +38,26 @@ impl NodeManager {
         let job_id = spec.job_id();
         let session_id = spec.session_id();
         let route_id = spec.route_id();
-        if let Some(existing) = self.jobs.get(&job_id).await {
-            if state_machine::reusable_proxy_session_job(
+        if let Some(existing) = self.jobs.get(&job_id).await
+            && state_machine::reusable_proxy_session_job(
                 &existing,
                 self.proxy_session_route_is_live(&spec).await,
-            ) && self.proxy_session_matches_existing(&job_id, &spec).await
-                && self.proxy_session_peer_allows_reuse(&spec).await
-            {
-                let session = self
-                    .state
-                    .upsert_session_from_job(&spec, &existing, None)
-                    .await?;
-                info!(
-                    job_id = %job_id,
-                    session_id = %session_id,
-                    route_id = %route_id,
-                    peer = %spec.target,
-                    "proxy session already active; reusing existing job"
-                );
-                return status::accepted_response(&spec, &existing, session.to_value(), true);
-            }
+            )
+            && self.proxy_session_matches_existing(&job_id, &spec).await
+            && self.proxy_session_peer_allows_reuse(&spec).await
+        {
+            let session = self
+                .state
+                .upsert_session_from_job(&spec, &existing, None)
+                .await?;
+            info!(
+                job_id = %job_id,
+                session_id = %session_id,
+                route_id = %route_id,
+                peer = %spec.target,
+                "proxy session already active; reusing existing job"
+            );
+            return status::accepted_response(&spec, &existing, session.to_value(), true);
         }
 
         let job = JobRecord::new(job_id.clone(), "ensure_proxy_session")

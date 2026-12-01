@@ -84,9 +84,9 @@ fn route_explain_prints_expanded_plan() {
         serde_json::from_str(&stdout).expect("route explain should print JSON");
     assert_eq!(value["direction"].as_str(), Some("local-uses-remote"));
     assert_eq!(value["mode"].as_str(), Some("local-forward"));
-    assert_eq!(value["topology"].is_object(), true);
-    assert_eq!(value["preflight"].is_object(), true);
-    assert_eq!(value["decision_chain"].is_object(), true);
+    assert!(value["topology"].is_object());
+    assert!(value["preflight"].is_object());
+    assert!(value["decision_chain"].is_object());
     assert_eq!(
         value["decision_chain"]["topology"]["class"].as_str(),
         Some("ssh-only")

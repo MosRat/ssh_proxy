@@ -214,6 +214,10 @@ impl ServiceProbeSummary {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Preserve the public service probe API."
+)]
 pub fn service_probe_summary(
     scope: ServiceScope,
     service_name: String,

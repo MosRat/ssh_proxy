@@ -274,10 +274,13 @@ impl State {
             let control_state = state.clone();
             let worker = connected_worker.worker.clone();
             tokio::spawn(async move {
-                if let Err(err) =
-                    run_control_loop(connected_worker.control, control_state, worker).await
-                {
-                    warn!(error = %err, "quic-native control loop stopped");
+                tokio::select! {
+                    _ = control_state.shutdown_notified() => {}
+                    result = run_control_loop(connected_worker.control, control_state.clone(), worker) => {
+                        if let Err(err) = result {
+                            warn!(error = %err, "quic-native control loop stopped");
+                        }
+                    }
                 }
             });
         }
@@ -424,7 +427,7 @@ impl State {
     }
 
     pub fn request_shutdown(&self) {
-        self.shutdown.store(true, Ordering::Relaxed);
+        self.shutdown.store(true, Ordering::Release);
         self.shutdown_notify.notify_waiters();
     }
 
@@ -433,10 +436,7 @@ impl State {
     }
 
     async fn shutdown_notified(&self) {
-        let notified = self.shutdown_notify.notified();
-        if !self.shutdown.load(Ordering::Relaxed) {
-            notified.await;
-        }
+        crate::control_socket::wait_for_shutdown(&self.shutdown, &self.shutdown_notify).await;
     }
 }
 

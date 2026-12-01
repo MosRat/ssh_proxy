@@ -323,13 +323,20 @@ pub fn capture_command(plan: PlatformCommandPlan) -> Result<PlatformCommandOutco
 }
 
 pub fn spawn_command(plan: PlatformCommandPlan) -> Result<()> {
-    Command::new(&plan.program)
+    let child = Command::new(&plan.program)
         .args(&plan.args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .with_context(|| format!("failed to spawn {}", plan.command_line()))?;
+    #[cfg(unix)]
+    std::thread::spawn(move || {
+        let mut child = child;
+        let _ = child.wait();
+    });
+    #[cfg(not(unix))]
+    drop(child);
     Ok(())
 }
 

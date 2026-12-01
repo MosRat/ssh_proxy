@@ -161,7 +161,11 @@ pub fn wait_tcp(addr: SocketAddr) {
     panic!("{addr} did not become ready");
 }
 
-pub fn start_daemon(endpoint: &str, transport: SocketAddr, routes_path: &PathBuf) -> ChildGuard {
+pub fn start_daemon(
+    endpoint: &str,
+    transport: SocketAddr,
+    routes_path: &std::path::Path,
+) -> ChildGuard {
     let home = temp_dir("daemon-home");
     let mut command = Command::new(env!("CARGO_BIN_EXE_ssh_proxy"));
     command
@@ -189,7 +193,7 @@ pub fn start_daemon(endpoint: &str, transport: SocketAddr, routes_path: &PathBuf
 pub fn start_daemon_with_home(
     endpoint: &str,
     transport: SocketAddr,
-    routes_path: &PathBuf,
+    routes_path: &std::path::Path,
     home: &PathBuf,
 ) -> ChildGuard {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ssh_proxy"));
@@ -220,7 +224,7 @@ pub fn start_daemon_with_home(
 pub fn start_daemon_with_token(
     endpoint: &str,
     transport: SocketAddr,
-    routes_path: &PathBuf,
+    routes_path: &std::path::Path,
     token: &str,
     home: &PathBuf,
 ) -> ChildGuard {
@@ -365,8 +369,21 @@ pub fn start_http_server_many(
         while served < max_requests && Instant::now() < deadline {
             match listener.accept() {
                 Ok((mut stream, _)) => {
-                    let mut buf = [0_u8; 1024];
-                    let _ = stream.read(&mut buf);
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .unwrap();
+                    let mut head = Vec::new();
+                    let mut buf = [0_u8; 512];
+                    while head.len() < 8192 && !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => head.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    if !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                        continue;
+                    }
                     let response = format!(
                         "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                         body.len(),
@@ -390,6 +407,9 @@ pub fn start_http_server_many(
 
 pub fn socks_get(socks: SocketAddr, target: SocketAddr) -> String {
     let mut stream = std::net::TcpStream::connect(socks).expect("connect socks");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     stream.write_all(&[5, 1, 0]).expect("socks hello");
     let mut hello = [0_u8; 2];
     stream.read_exact(&mut hello).expect("socks hello response");
@@ -414,6 +434,9 @@ pub fn socks_get(socks: SocketAddr, target: SocketAddr) -> String {
 
 pub fn http_connect_get(proxy: SocketAddr, target: SocketAddr) -> String {
     let mut stream = std::net::TcpStream::connect(proxy).expect("connect proxy");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let connect =
         format!("CONNECT {target} HTTP/1.1\r\nhost: {target}\r\nconnection: keep-alive\r\n\r\n");
     stream.write_all(connect.as_bytes()).expect("http connect");

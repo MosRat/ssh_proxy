@@ -58,8 +58,8 @@ function parseHostAliases(text: string): string[] {
     }
 
     for (const token of splitSshConfigWords(match[1])) {
-      if (token && !token.includes('*') && !token.includes('?') && token !== '!') {
-        aliases.push(token.startsWith('!') ? token.slice(1) : token);
+      if (token && !token.includes('*') && !token.includes('?') && !token.startsWith('!')) {
+        aliases.push(token);
       }
     }
   }

@@ -5,6 +5,59 @@ use std::{fs, net::TcpListener, process::Stdio};
 use support::node_daemon::*;
 
 #[test]
+fn pending_update_reconciles_the_running_binary_and_job() {
+    use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
+
+    let executable = fs::read(env!("CARGO_BIN_EXE_ssh_proxy")).unwrap();
+    let digest = hex::encode(Sha256::digest(executable));
+    for (expected, outcome) in [
+        (Some(digest.as_str()), "healthy"),
+        (Some("mismatch"), "failed"),
+        (None, "failed"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let state_file = home.join("daemon_state.json");
+        let job_file = home.join("jobs.json");
+        let state = json!({"version":1, "daemon":{
+            "schema_version":1, "version":"old", "health":"healthy", "update_state":"restart_daemon",
+            "started_at_unix":0, "updated_at_unix":0, "update":{"state":"restart_daemon","staged_hash":expected}
+        }});
+        let id = "self-update:pending";
+        let job = ssh_proxy_daemon::job::DaemonJobRecord::new(id, "self_update");
+        fs::write(&state_file, state.to_string()).unwrap();
+        fs::write(
+            &job_file,
+            json!({"version":1, "jobs":{(id):job}, "events":[]}).to_string(),
+        )
+        .unwrap();
+        let endpoint = format!("tcp://{}", free_addr());
+        let child =
+            start_daemon_with_home(&endpoint, free_addr(), &home.join("routes.json"), &home);
+        wait_for_status(&endpoint);
+        let state: Value = serde_json::from_slice(&fs::read(state_file).unwrap()).unwrap();
+        let jobs: Value = serde_json::from_slice(&fs::read(job_file).unwrap()).unwrap();
+        assert_eq!(state["daemon"]["update_state"], outcome);
+        assert_eq!(jobs["jobs"][id]["state"], outcome);
+        stop_child(child, &endpoint);
+    }
+}
+
+#[test]
+fn rotation_enables_authentication_for_a_running_daemon() {
+    let addr = free_addr();
+    let endpoint = format!("tcp://{addr}");
+    let child = start_daemon(&endpoint, free_addr(), &route_store_path("rotate-token"));
+    wait_for_status(&endpoint);
+    let rotated = raw_control_request(addr, r#"{"cmd":"token_rotate"}"#);
+    let token = rotated["token"].as_str().unwrap();
+    assert_eq!(raw_control_request(addr, "status")["ok"], false);
+    wait_for_status_with_token(&endpoint, token);
+    stop_child_with_token(child, &endpoint, token);
+}
+
+#[test]
 fn node_daemon_returns_json_errors_and_preflights_route_ports() {
     let control = free_addr();
     let transport = free_addr();

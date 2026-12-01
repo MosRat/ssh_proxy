@@ -1,3 +1,4 @@
+import { redactSshProxyText } from './sshProxyCliUtils';
 import type { SshHostEntry } from './sshConfig';
 import type { LocalProxy } from './types';
 
@@ -18,7 +19,7 @@ export interface SshHostQuickPickItem {
 export function buildLocalProxyPickItems(candidates: readonly LocalProxy[]): LocalProxyQuickPickItem[] {
   return [
     ...candidates.map((candidate) => ({
-      label: candidate.url,
+      label: redactSshProxyText(candidate.url),
       description: candidate.source,
       candidate,
     })),

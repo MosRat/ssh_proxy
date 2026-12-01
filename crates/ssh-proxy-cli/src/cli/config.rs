@@ -24,7 +24,7 @@ pub enum ConfigCommand {
     ImportDescriptor(ConfigImportDescriptorArgs),
     Profiles,
     Peers,
-    ProfileSet(ConfigProfileSetArgs),
+    ProfileSet(Box<ConfigProfileSetArgs>),
     ProfileRemove {
         name: String,
     },

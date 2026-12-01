@@ -70,9 +70,7 @@ pub(crate) fn apply_local_forward_fallback(
         .pointer("/preflight/recommended_fallback")
         .and_then(Value::as_str)
         .map(ToOwned::to_owned);
-    let Some(recommended) = recommended else {
-        return None;
-    };
+    let recommended = recommended?;
     let decision = decide_route_fallback(RouteFallbackInput {
         recommended_fallback: Some(recommended.as_str()),
         current_transport: TransportMode::from(forward.remote_transport),
@@ -187,14 +185,19 @@ async fn probe_quic_endpoint(
             );
         }
     };
-    match time::timeout(
-        timeout,
+    match time::timeout(timeout, async {
+        ssh_proxy_transport::remote_helper::client::send_transport_token(
+            &mut stream,
+            forward.remote_token.as_deref(),
+        )
+        .await?;
         peer_transport::client_handshake(
             &mut stream,
             "route-preflight",
             peer_transport::PeerProtocol::Quic,
-        ),
-    )
+        )
+        .await
+    })
     .await
     {
         Ok(Ok(welcome)) => {

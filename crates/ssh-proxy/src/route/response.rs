@@ -66,17 +66,7 @@ pub(crate) fn local_uses_remote_plan(
         ssh_session_pool: ssh_session_pool_report(forward),
         topology: Some(topology_hint(args, forward)),
         preflight: None,
-        runtime: route_runtime_plan_report(
-            forward.reconnect_delay_secs,
-            forward.reconnect_max_delay_secs,
-            forward.connect_timeout_secs,
-            forward.transport_pool_size,
-            forward.transport_pool_source.as_deref(),
-            forward.transport_pool_reason.as_deref(),
-            forward.pool_policy.as_deref(),
-            forward.workload_hint.map(pool_policy_name),
-            forward.no_reconnect,
-        ),
+        runtime: forward_runtime_report(forward),
         fallback_reason: None,
         next_action: "none".to_string(),
         persist: !args.volatile,
@@ -119,17 +109,25 @@ pub(crate) fn remote_uses_local_reverse_link_plan(
         ssh_session_pool: None,
         topology: None,
         preflight: None,
-        runtime: route_runtime_plan_report(
-            reverse.reconnect_delay_secs,
-            reverse.reconnect_max_delay_secs,
-            reverse.connect_timeout_secs,
-            1,
-            reverse.transport_pool_source.as_deref(),
-            reverse.transport_pool_reason.as_deref(),
-            Some("large"),
-            Some("large"),
-            reverse.no_reconnect,
-        ),
+        runtime: RouteRuntimePlanReport {
+            reconnect_delay_secs: reverse.reconnect_delay_secs,
+            reconnect_max_delay_secs: reverse.reconnect_max_delay_secs,
+            connect_timeout_secs: reverse.connect_timeout_secs,
+            transport_pool_size: 1,
+            transport_pool_source: reverse
+                .transport_pool_source
+                .as_deref()
+                .unwrap_or("implicit")
+                .to_string(),
+            transport_pool_reason: reverse
+                .transport_pool_reason
+                .as_deref()
+                .unwrap_or("implicit single-worker default")
+                .to_string(),
+            pool_policy: "large".to_string(),
+            workload_hint: "large".to_string(),
+            no_reconnect: reverse.no_reconnect,
+        },
         fallback_reason: fallback_reason.map(ToOwned::to_owned),
         next_action: if fallback_reason.is_some() {
             "set --local-peer <reachable-ip:port> for direct mode"
@@ -198,17 +196,7 @@ pub(crate) fn remote_uses_local_direct_plan(
         ssh_session_pool: ssh_session_pool_report(forward),
         topology: Some(topology_hint(args, forward)),
         preflight: None,
-        runtime: route_runtime_plan_report(
-            forward.reconnect_delay_secs,
-            forward.reconnect_max_delay_secs,
-            forward.connect_timeout_secs,
-            forward.transport_pool_size,
-            forward.transport_pool_source.as_deref(),
-            forward.transport_pool_reason.as_deref(),
-            forward.pool_policy.as_deref(),
-            forward.workload_hint.map(pool_policy_name),
-            forward.no_reconnect,
-        ),
+        runtime: forward_runtime_report(forward),
         fallback_reason: None,
         next_action: "none".to_string(),
         persist: !args.volatile,
@@ -216,29 +204,33 @@ pub(crate) fn remote_uses_local_direct_plan(
     .to_json()
 }
 
-fn route_runtime_plan_report(
-    reconnect_delay_secs: u64,
-    reconnect_max_delay_secs: u64,
-    connect_timeout_secs: u64,
-    transport_pool_size: usize,
-    transport_pool_source: Option<&str>,
-    transport_pool_reason: Option<&str>,
-    pool_policy: Option<&str>,
-    workload_hint: Option<&str>,
-    no_reconnect: bool,
-) -> RouteRuntimePlanReport {
+fn forward_runtime_report(forward: &cli::NodeForwardArgs) -> RouteRuntimePlanReport {
     RouteRuntimePlanReport {
-        reconnect_delay_secs,
-        reconnect_max_delay_secs,
-        connect_timeout_secs,
-        transport_pool_size,
-        transport_pool_source: transport_pool_source.unwrap_or("implicit").to_string(),
-        transport_pool_reason: transport_pool_reason
+        reconnect_delay_secs: forward.reconnect_delay_secs,
+        reconnect_max_delay_secs: forward.reconnect_max_delay_secs,
+        connect_timeout_secs: forward.connect_timeout_secs,
+        transport_pool_size: forward.transport_pool_size,
+        transport_pool_source: forward
+            .transport_pool_source
+            .as_deref()
+            .unwrap_or("implicit")
+            .to_string(),
+        transport_pool_reason: forward
+            .transport_pool_reason
+            .as_deref()
             .unwrap_or("implicit single-worker default")
             .to_string(),
-        pool_policy: pool_policy.unwrap_or("large").to_string(),
-        workload_hint: workload_hint.unwrap_or("large").to_string(),
-        no_reconnect,
+        pool_policy: forward
+            .pool_policy
+            .as_deref()
+            .unwrap_or("large")
+            .to_string(),
+        workload_hint: forward
+            .workload_hint
+            .map(pool_policy_name)
+            .unwrap_or("large")
+            .to_string(),
+        no_reconnect: forward.no_reconnect,
     }
 }
 

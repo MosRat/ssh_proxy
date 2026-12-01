@@ -1414,7 +1414,7 @@ fn allocate_remote_base_port(stamp: &str, target: &str) -> u16 {
         hash = hash.wrapping_mul(31).wrapping_add(u32::from(byte));
     }
     let candidate = 26000 + (hash % 16000) as u16;
-    if candidate % 8 == 0 {
+    if candidate.is_multiple_of(8) {
         candidate
     } else {
         candidate + (8 - candidate % 8)

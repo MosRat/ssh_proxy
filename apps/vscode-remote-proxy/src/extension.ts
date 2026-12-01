@@ -1,3 +1,4 @@
+import { asRecord, asString } from './jsonValues';
 import * as vscode from 'vscode';
 import { detectActiveSshRemoteCommand } from './activeSshRemote';
 import { registerRemoteProxyCommands } from './commandRegistry';
@@ -20,7 +21,7 @@ import {
   resolveSshProxyExecutableCandidates,
   sshProxyUnavailableCandidatesMessage,
 } from './sshProxyDiscovery';
-import { isSshProxyDaemonInstallCancelledMessage } from './sshProxyCliUtils';
+import { isSshProxyDaemonInstallCancelledMessage, redactSshProxyText } from './sshProxyCliUtils';
 import { isSshProxyDaemonRejectedError, SshProxyKernelBackend } from './sshProxyKernelBackend';
 import { SshProxyKernelStatusSnapshot } from './sshProxyKernelStatus';
 import { buildRemoteProxyStatusLines } from './statusDisplay';
@@ -51,11 +52,11 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(output, controller);
   registerRemoteProxyCommands(context, () => controller);
 
-  void controller.maybeAutoStart();
+  void controller.maybeAutoStart().catch(error => output.appendLine(redactSshProxyText(String(error))));
 }
 
-export function deactivate(): void {
-  controller?.dispose();
+export async function deactivate(): Promise<void> {
+  await controller?.dispose();
 }
 
 class RemoteProxyController implements vscode.Disposable {
@@ -63,7 +64,11 @@ class RemoteProxyController implements vscode.Disposable {
   private forwarder: ForwardingBackend;
   private readonly statusBar: vscode.StatusBarItem;
   private readonly monitorTimer: NodeJS.Timeout;
-  private applying = false;
+  private disposal: Promise<void> | undefined;
+  private monitoring = false;
+  private applyingEpoch: number | undefined;
+  private get applying(): boolean { return this.applyingEpoch === this.startEpoch; }
+  private startEpoch = 0;
   private lastResolvedTargetKey: string | undefined;
   private lastResolvedSshTarget: SshTargetConfig | undefined;
   private lastLoggedSshHostResolution: string | undefined;
@@ -92,7 +97,7 @@ class RemoteProxyController implements vscode.Disposable {
   private async ensureForwardingBackend(config: RemoteProxyConfig): Promise<ForwardingBackend> {
     const desired = await this.selectForwardingBackend(config);
     if (desired !== this.forwarder) {
-      this.forwarder.stop();
+      await this.forwarder.stop();
       this.forwarder = desired;
     }
     return this.forwarder;
@@ -106,14 +111,14 @@ class RemoteProxyController implements vscode.Disposable {
     );
     if (resolved) {
       void config;
-      this.output.appendLine(`Using ${describeSshProxyDiscovery(resolved.discovery)} as Remote Proxy daemon client.`);
+      this.log(`Using ${describeSshProxyDiscovery(resolved.discovery)} as Remote Proxy daemon client.`);
       return this.sshProxyBackend;
     }
     const unavailable = sshProxyUnavailableCandidatesMessage(resolveSshProxyExecutableCandidates(
       config.sshProxyExecutable,
       { extensionPath: this.context.extensionPath },
     ));
-    this.output.appendLine(`${unavailable} ssh_proxy daemon client is required in production mode.`);
+    this.log(`${unavailable} ssh_proxy daemon client is required in production mode.`);
     return this.sshProxyBackend;
   }
 
@@ -126,7 +131,7 @@ class RemoteProxyController implements vscode.Disposable {
     const remote = getRemoteContext(config.sshHostOverride);
     const decision = planAutoStart(config, remote);
     if (decision.action === 'skip') {
-      this.output.appendLine(decision.outputLine);
+      this.log(decision.outputLine);
       if (decision.statusText) {
         this.updateStatusBar(decision.statusText);
       }
@@ -137,52 +142,47 @@ class RemoteProxyController implements vscode.Disposable {
   }
 
   public async start(options: { interactive: boolean } = { interactive: true }): Promise<void> {
-    if (this.applying) {
+    if (this.disposal || this.applying) {
       return;
     }
 
+    const epoch = this.startEpoch;
     let config = readConfig();
     const remote = getRemoteContext(config.sshHostOverride);
     const preflight = checkStartPreflight(config, remote);
     if (preflight.action === 'disabled') {
-      vscode.window.showInformationMessage(preflight.informationMessage);
+      if (options.interactive) vscode.window.showInformationMessage(preflight.informationMessage);
       return;
     }
     if (preflight.action === 'unsupported-remote') {
-      vscode.window.showWarningMessage(preflight.warningMessage);
-      this.output.appendLine(preflight.outputLine);
+      if (options.interactive) vscode.window.showWarningMessage(preflight.warningMessage);
+      this.log(preflight.outputLine);
       return;
     }
 
     const sshHost = await this.resolveSshHost(config, options.interactive);
+    if (epoch !== this.startEpoch || this.applying) return;
     if (!sshHost) {
-      this.output.appendLine(`Cannot start: remote=${JSON.stringify(remote)}`);
+      this.log(`Cannot start: remote=${JSON.stringify(remote)}`);
       if (options.interactive) {
         vscode.window.showWarningMessage('Remote Proxy needs an SSH host alias. Run "Remote Proxy: Pick SSH Host" or set remoteProxy.ssh.host.');
       } else {
         this.updateStatusBar('$(question) Proxy host');
-        const action = await vscode.window.showInformationMessage(
-          'Remote Proxy cannot infer the SSH host for this window yet.',
-          'Pick SSH Host'
-        );
-        if (action === 'Pick SSH Host') {
-          const picked = await this.pickSshHost();
-          if (picked) {
-            await this.start({ interactive: false });
-          }
-        }
       }
       return;
     }
 
-    this.applying = true;
+    this.applyingEpoch = epoch;
     this.updateStatusBar('$(sync~spin) Proxy');
     let retryAfterDaemonInstall = false;
     try {
       const targetKey = this.lastResolvedTargetKey ?? sshHost;
       config = applyHostProfile(config, readHostProfile([sshHost, targetKey]));
       const local = await detectLocalProxy(config);
+      if (epoch !== this.startEpoch) return;
       if (!local) {
+        this.log('No local proxy detected.');
+        if (!options.interactive) return;
         const action = await vscode.window.showWarningMessage(
           'No local proxy was detected.',
           'Pick Local Proxy',
@@ -193,7 +193,6 @@ class RemoteProxyController implements vscode.Disposable {
         } else if (action === 'Open Settings') {
           await this.openSettings();
         }
-        this.output.appendLine('No local proxy detected.');
         return;
       }
 
@@ -206,30 +205,34 @@ class RemoteProxyController implements vscode.Disposable {
         sshTarget: this.lastResolvedSshTarget,
         workspaceId: targetKey,
       };
-      this.output.appendLine(`Starting daemon-owned proxy session for ${sshHost} (${targetKey}).`);
+      this.log(`Starting daemon-owned proxy session for ${sshHost} (${targetKey}).`);
+      if (epoch !== this.startEpoch) return;
       await backend.startAndWait(config, sshHost, applied, 900);
+      if (epoch !== this.startEpoch) return;
       this.healthFailures = 0;
       this.lastHealthCheckAt = 0;
       const active = backend.appliedProxy ?? applied;
       if (!active) {
         throw new Error('forwarding backend did not produce an applied proxy');
       }
-      vscode.window.showInformationMessage(`Remote Proxy active: ${active.remoteUrl}`);
+      if (options.interactive) vscode.window.showInformationMessage(redactSshProxyText(`Remote Proxy active: ${active.remoteUrl}`));
     } catch (error) {
+      if (epoch !== this.startEpoch || (error instanceof Error && error.name === 'AbortError')) return;
       const failure = await this.handleStartFailure(error, options, config);
+      if (epoch !== this.startEpoch) return;
       if (failure === 'retry') {
         retryAfterDaemonInstall = true;
       } else if (failure !== 'handled') {
         const message = error instanceof Error ? error.message : String(error);
-        this.output.appendLine(`Start failed: ${message}`);
+        this.log(`Start failed: ${message}`);
         this.forwarder.fail(message);
-        vscode.window.showErrorMessage(`Remote Proxy failed: ${message}`);
+        if (options.interactive) vscode.window.showErrorMessage(redactSshProxyText(`Remote Proxy failed: ${message}`));
       }
     } finally {
-      this.applying = false;
-      this.updateStatusBar();
+      if (this.applyingEpoch === epoch) this.applyingEpoch = undefined;
+      if (epoch === this.startEpoch) this.updateStatusBar();
     }
-    if (retryAfterDaemonInstall) {
+    if (retryAfterDaemonInstall && epoch === this.startEpoch) {
       await this.start({ interactive: false });
     }
   }
@@ -240,9 +243,15 @@ class RemoteProxyController implements vscode.Disposable {
     this.updateStatusBar();
   }
 
-  public async restart(): Promise<void> {
-    await this.stopForwarder();
-    await this.start();
+  public async restart(options = { interactive: true }): Promise<void> {
+    const stopped = this.stopForwarder();
+    const epoch = this.startEpoch;
+    try {
+      await stopped;
+    } catch (error) {
+      this.log(`Daemon stop failed during restart: ${error}`);
+    }
+    if (epoch === this.startEpoch) await this.start(options);
   }
 
   public async cleanupRemote(): Promise<void> {
@@ -271,12 +280,19 @@ class RemoteProxyController implements vscode.Disposable {
     }
 
     try {
-      await this.stopForwarder();
+      if (this.forwarder.currentSshHost === sshHost) {
+        await this.stopForwarder();
+      } else {
+        const resolved = await findAvailableSshProxyCli(config.sshProxyExecutable, this.output, { extensionPath: this.context.extensionPath });
+        if (!resolved) throw new Error('ssh_proxy executable unavailable');
+        const stopped = await resolved.cli.downJson({ workspace: this.lastResolvedTargetKey ?? sshHost, target: sshHost });
+        if (asRecord(stopped)?.ok === false) throw new Error("Daemon rejected session cleanup");
+      }
       vscode.window.showInformationMessage(`Remote Proxy cleanup requested through daemon on ${sshHost}.`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.output.appendLine(`Cleanup failed: ${message}`);
-      vscode.window.showErrorMessage(`Remote Proxy cleanup failed: ${message}`);
+      this.log(`Cleanup failed: ${message}`);
+      vscode.window.showErrorMessage(redactSshProxyText(`Remote Proxy cleanup failed: ${message}`));
     } finally {
       this.updateStatusBar();
     }
@@ -324,13 +340,13 @@ class RemoteProxyController implements vscode.Disposable {
         workspace: targetKey,
         proxyUrl,
       });
-      this.output.appendLine(`ssh_proxy vscode apply-settings: ${JSON.stringify(result)}`);
+      this.log(`ssh_proxy vscode apply-settings: ${JSON.stringify(result)}`);
       await this.sshProxyBackend.refreshStatus();
       vscode.window.showInformationMessage(`Remote Proxy settings apply requested through daemon on ${sshHost}.`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.output.appendLine(`Apply settings failed: ${message}`);
-      vscode.window.showErrorMessage(`Remote Proxy settings failed: ${message}`);
+      this.log(`Apply settings failed: ${message}`);
+      vscode.window.showErrorMessage(redactSshProxyText(`Remote Proxy settings failed: ${message}`));
     }
   }
 
@@ -348,18 +364,19 @@ class RemoteProxyController implements vscode.Disposable {
 
     if (picked.candidate) {
       await setManualProxyUrl(picked.candidate.url);
-      vscode.window.showInformationMessage(`Remote Proxy local proxy set to ${picked.candidate.url}`);
+      vscode.window.showInformationMessage(redactSshProxyText(`Remote Proxy local proxy set to ${picked.candidate.url}`));
       return;
     }
 
     const value = await vscode.window.showInputBox({
       title: 'Local proxy URL',
       prompt: 'Use a local proxy URL such as http://127.0.0.1:<port> or socks5://127.0.0.1:<port>',
+      password: true,
       value: config.localProxyUrl || ''
     });
     if (value) {
       await setManualProxyUrl(value);
-      vscode.window.showInformationMessage(`Remote Proxy local proxy set to ${value}`);
+      vscode.window.showInformationMessage(redactSshProxyText(`Remote Proxy local proxy set to ${value}`));
     }
   }
 
@@ -407,7 +424,7 @@ class RemoteProxyController implements vscode.Disposable {
 
   public async showStatus(): Promise<void> {
     const snapshot = await this.collectStatusSnapshot();
-    this.output.appendLine(snapshot.lines.join('\n'));
+    this.log(snapshot.lines.join('\n'));
     this.output.show(true);
   }
 
@@ -428,14 +445,14 @@ class RemoteProxyController implements vscode.Disposable {
       return 'unhandled';
     }
 
-    const message = error.userMessage;
-    this.output.appendLine(`Start blocked: ${message}`);
+    const message = redactSshProxyText(error.userMessage);
+    this.log(`Start blocked: ${message}`);
     if (error.nextAction) {
-      this.output.appendLine(`Daemon repair action: ${error.nextAction}`);
+      this.log(`Daemon repair action: ${error.nextAction}`);
     }
     const repairLabel = asString(asRecord(error.repairAction)?.label);
     if (repairLabel) {
-      this.output.appendLine(`Daemon repair suggestion: ${repairLabel}`);
+      this.log(`Daemon repair suggestion: ${repairLabel}`);
     }
     this.forwarder.fail(message);
 
@@ -492,47 +509,44 @@ class RemoteProxyController implements vscode.Disposable {
         async () => {
           const result = await resolved.cli.installDaemonElevated();
           if (result.stdout.trim()) {
-            this.output.appendLine(`ssh_proxy daemon install result: ${result.stdout.trim()}`);
+            this.log(`ssh_proxy daemon install result: ${result.stdout.trim()}`);
           }
         },
       );
-      this.output.appendLine('ssh_proxy daemon install completed; retrying proxy session.');
+      this.log('ssh_proxy daemon install completed; retrying proxy session.');
       vscode.window.showInformationMessage('ssh_proxy daemon installed. Retrying Remote Proxy.');
       await delay(1000);
       return true;
     } catch (installError) {
       const message = installError instanceof Error ? installError.message : String(installError);
       if (isSshProxyDaemonInstallCancelledMessage(message)) {
-        this.output.appendLine('ssh_proxy daemon install was cancelled before completion.');
+        this.log('ssh_proxy daemon install was cancelled before completion.');
         void vscode.window.showWarningMessage('ssh_proxy daemon install was cancelled.');
         return false;
       }
-      this.output.appendLine(`ssh_proxy daemon install failed: ${message}`);
-      void vscode.window.showErrorMessage(`ssh_proxy daemon install failed: ${message}`, 'Show Output')
-        .then((action) => {
-          if (action === 'Show Output') {
-            this.output.show(true);
-          }
-        });
+      this.log(`ssh_proxy daemon install failed: ${message}`);
+      if (await vscode.window.showErrorMessage(redactSshProxyText(`ssh_proxy daemon install failed: ${message}`), 'Show Output') === 'Show Output') {
+        this.output.show(true);
+      }
       return false;
     }
   }
 
   public async diagnose(): Promise<void> {
     const snapshot = await this.collectStatusSnapshot();
-    this.output.appendLine(REMOTE_PROXY_DIAGNOSTICS_HEADER);
-    this.output.appendLine(snapshot.lines.join('\n'));
+    this.log(REMOTE_PROXY_DIAGNOSTICS_HEADER);
+    this.log(snapshot.lines.join('\n'));
 
     if (this.forwarder === this.sshProxyBackend) {
       try {
         await this.sshProxyBackend.refreshStatus();
-        this.output.appendLine('Remote forward verification is owned by the ssh_proxy daemon; use the daemon job and remote_setup fields above.');
+        this.log('Remote forward verification is owned by the ssh_proxy daemon; use the daemon job and remote_setup fields above.');
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        this.output.appendLine(`Daemon status refresh failed: ${message}`);
+        this.log(`Daemon status refresh failed: ${message}`);
       }
     } else {
-      this.output.appendLine(REMOTE_PROXY_DIAGNOSTICS_SKIP_LINE);
+      this.log(REMOTE_PROXY_DIAGNOSTICS_SKIP_LINE);
     }
 
     const config = readConfig();
@@ -544,21 +558,19 @@ class RemoteProxyController implements vscode.Disposable {
       );
       if (resolved) {
         const report = await resolved.cli.doctorReportJson();
-        const text = JSON.stringify(report, null, 2);
-        this.output.appendLine('Remote Proxy report');
-        this.output.appendLine(text);
-        void vscode.window.showInformationMessage('Remote Proxy diagnostics collected.', 'Copy Report', 'Show Output')
-          .then(async (action) => {
-            if (action === 'Copy Report') {
-              await vscode.env.clipboard.writeText(text);
-            } else if (action === 'Show Output') {
-              this.output.show(true);
-            }
-          });
+        const text = redactSshProxyText(JSON.stringify(report, null, 2));
+        this.log('Remote Proxy report');
+        this.log(text);
+        const action = await vscode.window.showInformationMessage('Remote Proxy diagnostics collected.', 'Copy Report', 'Show Output');
+        if (action === 'Copy Report') {
+          await vscode.env.clipboard.writeText(text);
+        } else if (action === 'Show Output') {
+          this.output.show(true);
+        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.output.appendLine(`Doctor report collection failed: ${message}`);
+      this.log(`Doctor report collection failed: ${message}`);
     }
 
     this.output.show(true);
@@ -622,19 +634,20 @@ class RemoteProxyController implements vscode.Disposable {
     };
   }
 
-  public onConfigChanged(): void {
+  public async onConfigChanged(): Promise<void> {
     const config = readConfig();
     if (!config.enabled) {
-      this.forwarder.stop();
+      await this.stopForwarder();
       return;
     }
     this.updateStatusBar();
   }
 
-  public dispose(): void {
+  public dispose(): Promise<void> {
+    this.startEpoch++;
     clearInterval(this.monitorTimer);
-    this.sshProxyBackend.dispose();
-    this.statusBar.dispose();
+    this.disposal ??= this.sshProxyBackend.dispose().finally(() => this.statusBar.dispose());
+    return this.disposal;
   }
 
   private async resolveSshHost(config: RemoteProxyConfig, interactive: boolean): Promise<string | undefined> {
@@ -705,14 +718,31 @@ class RemoteProxyController implements vscode.Disposable {
     }
     this.lastLoggedSshHostResolution = signature;
     if (sourceLabel === 'low-confidence VS Code storage') {
-      this.output.appendLine(`Ignored low-confidence SSH host candidate from VS Code storage: ${host} (${source})`);
+      this.log(`Ignored low-confidence SSH host candidate from VS Code storage: ${host} (${source})`);
       return;
     }
-    this.output.appendLine(`Resolved SSH host from ${sourceLabel}: ${host} (${source})`);
+    this.log(`Resolved SSH host from ${sourceLabel}: ${host} (${source})`);
   }
 
   private async monitorHostChange(): Promise<void> {
-    if (this.applying || this.forwarder.status !== 'running') {
+    if (this.monitoring) return;
+    this.monitoring = true;
+    try {
+      await this.checkHostChange();
+    } catch (error) {
+      this.log(redactSshProxyText(`Proxy monitor failed: ${error}`));
+    } finally {
+      this.monitoring = false;
+    }
+  }
+
+  private get hasMonitoredSession(): boolean {
+    return !this.disposal && !this.applying && (this.forwarder.status === 'running'
+      || (this.forwarder.status !== 'stopped' && !!this.forwarder.currentSshHost));
+  }
+
+  private async checkHostChange(): Promise<void> {
+    if (!this.hasMonitoredSession) {
       return;
     }
 
@@ -731,20 +761,21 @@ class RemoteProxyController implements vscode.Disposable {
       return;
     }
 
+    const epoch = this.startEpoch;
     const expectedHost = await this.resolveSshHost(config, false);
+    if (epoch !== this.startEpoch || this.disposal) return;
     const currentHost = this.forwarder.currentSshHost;
     if (!expectedHost || !currentHost || expectedHost === currentHost) {
       await this.monitorHealth(config);
       return;
     }
 
-    this.output.appendLine(`Detected Remote SSH host change: ${currentHost} -> ${expectedHost}. Restarting proxy.`);
-    await this.stopForwarder();
-    await this.start({ interactive: false });
+    this.log(`Detected Remote SSH host change: ${currentHost} -> ${expectedHost}. Restarting proxy.`);
+    await this.restart({ interactive: false });
   }
 
   private async monitorHealth(config: RemoteProxyConfig): Promise<void> {
-    if (!config.healthCheckEnabled || this.forwarder.status !== 'running') {
+    if (!config.healthCheckEnabled || !this.hasMonitoredSession) {
       return;
     }
 
@@ -754,30 +785,43 @@ class RemoteProxyController implements vscode.Disposable {
       return;
     }
     this.lastHealthCheckAt = now;
+    const epoch = this.startEpoch;
 
     try {
       if (this.forwarder === this.sshProxyBackend) {
         await this.sshProxyBackend.refreshStatus();
       }
+      if (epoch !== this.startEpoch || this.disposal) return;
+      if (this.forwarder.status === 'failed') {
+        throw new Error(this.forwarder.lastError ?? 'Daemon reported a failed proxy session');
+      }
+      if (this.forwarder.status === 'starting') {
+        // The daemon owns this retry. Keep polling for its outcome.
+        this.healthFailures = 0;
+        return;
+      }
       if (this.healthFailures > 0) {
-        this.output.appendLine(`Daemon health status recovered after ${this.healthFailures} failed refresh attempt(s).`);
+        this.log(`Daemon health status recovered after ${this.healthFailures} failed refresh attempt(s).`);
       }
       this.healthFailures = 0;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (epoch !== this.startEpoch || this.disposal) return;
       const decision = recordHealthCheckFailure(this.healthFailures, config.healthCheckFailureThreshold);
       this.healthFailures = decision.failures;
-      this.output.appendLine(`Daemon health status refresh failed (${decision.failures}/${decision.threshold}): ${message}`);
+      this.log(`Daemon health status refresh failed (${decision.failures}/${decision.threshold}): ${message}`);
       if (!decision.shouldRestart) {
         return;
       }
       this.forwarder.fail(message);
       this.healthFailures = 0;
+      await this.restart({ interactive: false });
     }
   }
 
   private async stopForwarder(): Promise<void> {
-    this.forwarder.stop();
+    this.startEpoch++;
+    await this.forwarder.stop();
   }
 
   private getEffectiveStatus(): string {
@@ -786,6 +830,10 @@ class RemoteProxyController implements vscode.Disposable {
 
   private getKernelStatus(): SshProxyKernelStatusSnapshot | undefined {
     return this.forwarder === this.sshProxyBackend ? this.sshProxyBackend.kernelStatus : undefined;
+  }
+
+  private log(line: string): void {
+    this.output.appendLine(redactSshProxyText(line));
   }
 
   private updateStatusBar(text?: string): void {
@@ -802,13 +850,7 @@ class RemoteProxyController implements vscode.Disposable {
 
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
 
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

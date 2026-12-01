@@ -33,6 +33,7 @@ pub(in crate::node_daemon) async fn apply_remote_settings(
     route: Option<&Value>,
     remote_url: &str,
 ) -> Result<RemoteSetupOutcome> {
+    ssh_proxy_deploy::validate_remote_setup_path(&spec.apply_policy.server_dir)?;
     let install_args = remote_ssh::install_args_from_spec(config, spec)
         .context("failed to build SSH target for remote setup")?;
     let client = ssh_client::Client::connect_install_args(&install_args).await?;
@@ -89,6 +90,7 @@ pub(in crate::node_daemon) async fn cleanup_remote_settings(
     spec: &ProxySessionSpec,
     remote_url: &str,
 ) -> Result<()> {
+    ssh_proxy_deploy::validate_remote_setup_path(&spec.apply_policy.server_dir)?;
     let install_args = remote_ssh::install_args_from_spec(config, spec)
         .context("failed to build SSH target for remote cleanup")?;
     let client = ssh_client::Client::connect_install_args(&install_args).await?;
@@ -122,7 +124,7 @@ pub(in crate::node_daemon) async fn cleanup_remote_settings(
             &spec.apply_policy.server_dir,
             &spec.workspace_paths,
             !git_cleanup_done,
-        ),
+        )?,
     )
     .await?;
     let _ = remote_url;

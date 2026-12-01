@@ -124,9 +124,9 @@ pub enum NodeControlCommand {
     Disconnect {
         profile: String,
     },
-    Forward(NodeForwardArgs),
-    Reverse(NodeReverseArgs),
-    RoutePlan(RouteArgs),
+    Forward(Box<NodeForwardArgs>),
+    Reverse(Box<NodeReverseArgs>),
+    RoutePlan(Box<RouteArgs>),
     StopRoute {
         id: String,
     },

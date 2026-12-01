@@ -32,6 +32,14 @@ impl Client {
         self.0.exec_output(command).await
     }
 
+    pub async fn exec_output_with_stdin(
+        &self,
+        command: String,
+        stdin: Option<Vec<u8>>,
+    ) -> Result<String> {
+        self.0.exec_output_with_stdin(command, stdin).await
+    }
+
     pub async fn exec_capture(
         &self,
         command: String,

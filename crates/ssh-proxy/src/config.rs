@@ -200,7 +200,7 @@ pub async fn run(args: cli::ConfigArgs) -> Result<()> {
         cli::ConfigCommand::ProfileSet(profile_args) => {
             let mut config = AppConfig::load_default()?;
             let name = profile_args.name.clone();
-            profile::apply_profile_set(&mut config, profile_args)?;
+            profile::apply_profile_set(&mut config, *profile_args)?;
             config.save_default()?;
             println!("saved profile {name:?} in {}", config_path()?.display());
         }
@@ -217,10 +217,7 @@ pub async fn run(args: cli::ConfigArgs) -> Result<()> {
             let changed = if rotate {
                 config.rotate_daemon_token()?;
                 true
-            } else if config.daemon.token.is_none() {
-                config.ensure_daemon_token()?;
-                true
-            } else if config.daemon.token_metadata.is_none() {
+            } else if config.daemon.token.is_none() || config.daemon.token_metadata.is_none() {
                 config.ensure_daemon_token()?;
                 true
             } else {

@@ -80,7 +80,7 @@ function parseSshTargetConfig(value: unknown): SshTargetConfig | undefined {
     ]),
     proxyJump: normalizeStringList(config?.ProxyJump ?? config?.proxyJump)
       .flatMap((entry) => entry.split(',').map((part) => part.trim()).filter(Boolean)),
-    acceptNew: true,
+    acceptNew: stringify(config?.StrictHostKeyChecking ?? config?.strictHostKeyChecking)?.toLowerCase() === 'accept-new',
   };
   return hasSshTargetConfig(result) ? result : undefined;
 }

@@ -38,17 +38,17 @@ pub fn decide_route_conflict(
     existing: &[RouteConflictRoute],
     candidate: &RouteConflictInput,
 ) -> RouteConflictDecision {
-    if let Some(id) = candidate.id.as_deref() {
-        if let Some(route) = existing.iter().find(|route| route.id == id) {
-            if route_matches(route, candidate) {
-                return RouteConflictDecision::ReuseExisting {
-                    route_id: route.id.clone(),
-                };
-            }
-            return RouteConflictDecision::DifferentSpec {
+    if let Some(id) = candidate.id.as_deref()
+        && let Some(route) = existing.iter().find(|route| route.id == id)
+    {
+        if route_matches(route, candidate) {
+            return RouteConflictDecision::ReuseExisting {
                 route_id: route.id.clone(),
             };
         }
+        return RouteConflictDecision::DifferentSpec {
+            route_id: route.id.clone(),
+        };
     }
 
     if let Some(route) = existing
@@ -93,10 +93,8 @@ fn normalized_route_spec(value: &Value) -> Value {
         .get("direction")
         .and_then(Value::as_str)
         .is_some_and(|direction| direction.eq_ignore_ascii_case("reverse"));
-    if is_reverse {
-        if let Some(reverse) = value.get_mut("reverse").and_then(Value::as_object_mut) {
-            reverse.remove("identity");
-        }
+    if is_reverse && let Some(reverse) = value.get_mut("reverse").and_then(Value::as_object_mut) {
+        reverse.remove("identity");
     }
     value
 }

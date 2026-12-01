@@ -146,14 +146,15 @@ pub fn first_available_addr(preferred: SocketAddr, span: u16) -> SocketAddr {
     preferred
 }
 
-pub fn expand_path(path: &std::path::PathBuf) -> std::path::PathBuf {
+pub fn expand_path(path: impl AsRef<std::path::Path>) -> std::path::PathBuf {
+    let path = path.as_ref();
     let value = path.to_string_lossy();
     if let Some(rest) = value.strip_prefix("~/")
         && let Some(home) = dirs::home_dir()
     {
         return home.join(rest);
     }
-    path.clone()
+    path.to_path_buf()
 }
 
 #[cfg(test)]

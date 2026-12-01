@@ -95,6 +95,12 @@ pub(crate) async fn run_daemon_inner(
     let endpoint = control_socket::ControlEndpoint::parse(&args.control)?;
     let manager = Arc::new(NodeManager::new(args, endpoint.clone(), config)?);
 
+    manager
+        .state
+        .record_daemon_started(&manager.name, &manager.control_endpoint.to_string())
+        .await?;
+    manager.reconcile_daemon_update_job().await?;
+
     let mut tasks = tokio::task::JoinSet::new();
     tasks.spawn(control_server::run_control_server(
         endpoint,
@@ -125,14 +131,21 @@ pub(crate) async fn run_daemon_inner(
         tasks.spawn(run_reporter(manager.clone()));
     }
 
+    let result = supervise_daemon(&manager, &mut tasks, external_shutdown).await;
+    manager.request_shutdown();
+    tasks.shutdown().await;
+    manager.stop_managed_tasks().await;
+    result
+}
+
+async fn supervise_daemon(
+    manager: &NodeManager,
+    tasks: &mut tokio::task::JoinSet<Result<()>>,
+    external_shutdown: Option<oneshot::Receiver<()>>,
+) -> Result<()> {
     if manager.route_autostart {
         manager.restore_routes().await;
     }
-    manager
-        .state
-        .record_daemon_started(&manager.name, &manager.control_endpoint.to_string())
-        .await?;
-    manager.reconcile_daemon_update_job().await?;
     manager.reconcile_proxy_sessions().await?;
 
     info!(
@@ -148,12 +161,22 @@ pub(crate) async fn run_daemon_inner(
             Some(signal) => {
                 let _ = signal.await;
             }
-            None => std::future::pending().await,
+            None => {
+                #[cfg(unix)]
+                {
+                    let mut term =
+                        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+                    tokio::select! { _ = term.recv() => {}, result = tokio::signal::ctrl_c() => result? }
+                }
+                #[cfg(not(unix))]
+                tokio::signal::ctrl_c().await?;
+            }
         }
+        Ok::<(), anyhow::Error>(())
     };
     tokio::select! {
         _ = manager.shutdown_notified() => {}
-        _ = external_stop => manager.request_shutdown(),
+        result = external_stop => result?,
         Some(completed) = tasks.join_next() => {
             completed??;
             if !manager.shutdown.load(Ordering::Relaxed) {
@@ -161,7 +184,6 @@ pub(crate) async fn run_daemon_inner(
             }
         }
     }
-    tasks.shutdown().await;
     Ok(())
 }
 
@@ -191,6 +213,7 @@ struct NodeManager {
     route_autostart: bool,
     jobs: JobRegistry,
     state: ProductionState,
+    update_lock: Mutex<()>,
     peer_reports: Mutex<HashMap<String, Value>>,
 }
 
@@ -271,6 +294,7 @@ impl NodeManager {
             report_interval: Duration::from_secs(args.report_interval_secs.max(1)),
             config: Mutex::new(config),
             started: Instant::now(),
+            update_lock: Mutex::new(()),
             shutdown: AtomicBool::new(false),
             shutdown_notify: Notify::new(),
             active_transports: AtomicU32::new(0),
@@ -566,7 +590,10 @@ impl NodeManager {
     }
 
     fn token_value(&self) -> Option<String> {
-        self.token.read().ok().and_then(|token| token.clone())
+        self.token
+            .read()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone()
     }
 
     async fn rotate_token(&self) -> Result<String> {
@@ -575,11 +602,9 @@ impl NodeManager {
             let token = config.rotate_daemon_token()?;
             let metadata = config.daemon.token_metadata.clone();
             config.save_default()?;
+            *self.token.write().unwrap_or_else(|err| err.into_inner()) = Some(token.clone());
             (token, metadata)
         };
-        if let Ok(mut current) = self.token.write() {
-            *current = Some(token.clone());
-        }
         response_line(json!({
             "ok": true,
             "message": "daemon token rotated",
@@ -605,28 +630,26 @@ impl NodeManager {
 
     async fn shutdown(&self) -> Result<String> {
         self.request_shutdown();
-        let mut instances = self.instances.lock().await;
-        for (_, handle) in instances.drain() {
-            handle.abort();
-        }
-        let mut routes = self.routes.lock().await;
-        for (_, task) in routes.drain() {
-            task.handle.abort();
-        }
-        self.shutdown_notify.notify_waiters();
+        self.stop_managed_tasks().await;
         NodeResponse::ok_message("node shutdown requested").to_line()
     }
 
+    async fn stop_managed_tasks(&self) {
+        for (_, handle) in self.instances.lock().await.drain() {
+            handle.abort();
+        }
+        for (_, task) in self.routes.lock().await.drain() {
+            task.handle.abort();
+        }
+    }
+
     fn request_shutdown(&self) {
-        self.shutdown.store(true, Ordering::Relaxed);
+        self.shutdown.store(true, Ordering::Release);
         self.shutdown_notify.notify_waiters();
     }
 
     async fn shutdown_notified(&self) {
-        let notified = self.shutdown_notify.notified();
-        if !self.shutdown.load(Ordering::Relaxed) {
-            notified.await;
-        }
+        crate::control_socket::wait_for_shutdown(&self.shutdown, &self.shutdown_notify).await;
     }
 }
 

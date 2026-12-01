@@ -36,6 +36,17 @@ pub async fn control(mut args: cli::ControlArgs, config: config::AppConfig) -> R
             )
         }
     };
+    let command = if let control_socket::ControlEndpoint::Tcp(addr) = &endpoint
+        && addr.ip().is_loopback()
+        && let Ok(token) = std::env::var(crate::legacy_control::TOKEN_ENV)
+    {
+        let mut request: serde_json::Value = serde_json::from_str(&command)
+            .unwrap_or_else(|_| serde_json::json!({"cmd":command.trim()}));
+        request["auth_token"] = token.into();
+        format!("{request}\n")
+    } else {
+        command
+    };
     let response = control_socket::request(&endpoint, &command).await?;
     print!("{response}");
     Ok(())

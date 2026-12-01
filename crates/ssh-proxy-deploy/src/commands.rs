@@ -25,17 +25,13 @@ pub fn remote_node_control_command(
     remote_path: &str,
     remote_control: SocketAddr,
     remote_token: Option<&str>,
-    control_args: &str,
-) -> String {
-    let token_arg = remote_token
-        .map(|token| format!(" --token {}", sh_quote(token)))
-        .unwrap_or_default();
-    format!(
-        "set -eu; {} node control --endpoint tcp://{}{} {}",
-        sh_quote(remote_path),
+    command: &str,
+) -> (String, Vec<u8>) {
+    remote_node_control_json_command(
+        remote_path,
         remote_control,
-        token_arg,
-        control_args
+        remote_token,
+        &serde_json::json!({"cmd":command}),
     )
 }
 
@@ -44,13 +40,18 @@ pub fn remote_node_control_json_command(
     remote_control: SocketAddr,
     remote_token: Option<&str>,
     request: &Value,
-) -> String {
-    let request = request.to_string();
-    remote_node_control_command(
-        remote_path,
-        remote_control,
-        remote_token,
-        &format!("send {}", sh_quote(&request)),
+) -> (String, Vec<u8>) {
+    let mut request = request.clone();
+    if let Some(token) = remote_token {
+        request["auth_token"] = Value::String(token.to_owned());
+    }
+    (
+        format!(
+            "{} node control --endpoint tcp://{} send -",
+            sh_quote(remote_path),
+            remote_control
+        ),
+        request.to_string().into_bytes(),
     )
 }
 
@@ -153,7 +154,7 @@ pub fn remote_doctor_command(remote_path: &str, remote_tcp: SocketAddr) -> Strin
     let (pidfile, childfile, logfile, scriptfile) = remote_nohup_files(remote_tcp);
     format!(
         "set +e; echo 'ssh_proxy remote doctor'; echo user=$(id -un 2>/dev/null); echo uid=$(id -u 2>/dev/null); echo home=$HOME; echo shell=$SHELL; echo path=$PATH; echo uname=$(uname -a 2>/dev/null); echo pid1=$(ps -p 1 -o comm= 2>/dev/null); echo systemctl=$(command -v systemctl 2>/dev/null); echo nohup=$(command -v nohup 2>/dev/null); echo ss=$(command -v ss 2>/dev/null); echo remote_tcp={remote_tcp}; echo remote_path={remote_path}; if [ -x {remote_path_q} ]; then {remote_path_q} --version 2>/dev/null || true; else echo binary=missing-or-not-executable; fi; echo remote_path_on_path=$(command -v ssh_proxy 2>/dev/null || true); echo systemd_user_probe=$(systemctl --user show-environment >/dev/null 2>&1; echo $?); echo pidfile={pidfile}; echo childfile={childfile}; echo logfile={logfile}; echo scriptfile={scriptfile}; {status}; if command -v ss >/dev/null 2>&1; then ss -ltnp 2>/dev/null | grep ':{port} ' || true; fi",
-        remote_path = remote_path,
+        remote_path = sh_quote(remote_path),
         remote_path_q = sh_quote(remote_path),
         status = remote_nohup_status_snippet(remote_tcp),
         port = remote_tcp.port(),
@@ -171,15 +172,19 @@ mod tests {
     #[test]
     fn remote_node_control_json_command_uses_send_with_token() {
         let request = serde_json::json!({"cmd": "routes"});
-        let command = remote_node_control_json_command(
+        let (command, payload) = remote_node_control_json_command(
             "/home/me/bin/ssh_proxy",
             "127.0.0.1:19081".parse().unwrap(),
             Some("secret token"),
             &request,
         );
 
-        assert!(command.contains("--token 'secret token'"), "{command}");
-        assert!(command.contains(" send '"), "{command}");
+        assert!(command.ends_with(" send -"));
+        assert!(!command.contains("secret token"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&payload).unwrap()["auth_token"],
+            "secret token"
+        );
     }
 
     #[test]

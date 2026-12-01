@@ -1,8 +1,13 @@
+use crate::commands::sh_quote as shell_quote;
 use std::collections::BTreeMap;
 
 pub fn build_server_env_setup_content(current: &str, env: &BTreeMap<String, String>) -> String {
     let lines = env
         .iter()
+        .filter(|(key, _)| {
+            key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
         .map(|(key, value)| format!("export {}={}", key, shell_quote(value)))
         .collect::<Vec<_>>();
     let block = [
@@ -109,7 +114,8 @@ pub fn build_cleanup_script_with_git(
     server_dir: &str,
     workspace_paths: &[String],
     include_git: bool,
-) -> String {
+) -> anyhow::Result<String> {
+    crate::validate_remote_setup_path(server_dir)?;
     let workspace_lines = workspace_paths
         .iter()
         .map(|workspace_path| format!("cleanup_workspace_git {}", shell_quote(workspace_path)))
@@ -158,10 +164,11 @@ fi
     } else {
         r#"echo "remote-proxy: Git proxy cleanup handled by ssh_proxy remote admin""#.to_string()
     };
-    format!(
+    Ok(format!(
         r#"
 set -eu
 server_dir={shell_server_dir}
+case "/$server_dir/" in *"/../"*|*"//"*|*"/./"*) exit 2;; esac
 
 {git_cleanup}
 
@@ -184,7 +191,7 @@ echo "remote-proxy: cleanup complete"
 "#,
         shell_server_dir = shell_quote(server_dir),
         git_cleanup = git_cleanup,
-    )
+    ))
 }
 
 fn strip_managed_server_env_block(current: &str) -> String {
@@ -207,10 +214,6 @@ fn strip_managed_server_env_block(current: &str) -> String {
     cleaned.join("\n").trim_end_matches('\n').to_string()
 }
 
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,7 +224,8 @@ mod tests {
             ".vscode-server",
             &["/home/wen/project".to_string()],
             true,
-        );
+        )
+        .unwrap();
 
         assert!(script.contains("remote-proxy-status.json"));
         assert!(script.contains("# >>> vscode-remote-proxy >>>"));

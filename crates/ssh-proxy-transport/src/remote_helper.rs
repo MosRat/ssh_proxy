@@ -19,7 +19,7 @@ pub mod report {
     };
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RemoteHelperOpenIntent {
     pub transport: TransportMode,
     pub remote_platform: RemotePlatform,
@@ -34,6 +34,12 @@ pub struct RemoteHelperOpenIntent {
     pub allow_plain_tcp: bool,
     pub connect_timeout_secs: u64,
     pub quic: QuicTransportOptions,
+}
+impl std::fmt::Debug for RemoteHelperOpenIntent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteHelperOpenIntent")
+            .finish_non_exhaustive()
+    }
 }
 
 impl RemoteHelperOpenIntent {

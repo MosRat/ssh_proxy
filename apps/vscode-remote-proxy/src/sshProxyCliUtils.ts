@@ -290,7 +290,7 @@ export function summarizeSshProxyOutput(text: string, limit = 4096): string {
 
 export function redactSshProxyText(text: string): string {
   return text.replace(
-    /\b([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^@\s/]+)@/g,
+    /\b([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^@\s/"?#\\]+)@/g,
     (_match, scheme: string) => `${scheme}<redacted>@`,
   );
 }

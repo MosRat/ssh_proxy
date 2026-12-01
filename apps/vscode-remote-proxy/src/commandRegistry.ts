@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { redactSshProxyText } from './sshProxyCliUtils';
 import { REMOTE_PROXY_COMMANDS, RemoteProxyCommandHandler } from './commandDefinitions';
 
 export type RemoteProxyCommandController = Record<RemoteProxyCommandHandler, () => unknown> & {
@@ -11,11 +12,17 @@ export function registerRemoteProxyCommands(
 ): void {
   context.subscriptions.push(
     ...REMOTE_PROXY_COMMANDS.map(({ command, handler }) => (
-      vscode.commands.registerCommand(command, () => controllerProvider()?.[handler]())
+      vscode.commands.registerCommand(command, async () => {
+        try {
+          return await controllerProvider()?.[handler]();
+        } catch (error) {
+          void vscode.window.showErrorMessage(redactSshProxyText(String(error)));
+        }
+      })
     )),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('remoteProxy')) {
-        controllerProvider()?.onConfigChanged();
+        void Promise.resolve(controllerProvider()?.onConfigChanged()).catch(error => vscode.window.showErrorMessage(redactSshProxyText(String(error))));
       }
     }),
   );

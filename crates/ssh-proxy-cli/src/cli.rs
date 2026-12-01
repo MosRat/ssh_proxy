@@ -57,7 +57,7 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     #[command(hide = true, about = "Internal compatibility proxy entrypoint")]
-    Proxy(ProxyArgs),
+    Proxy(Box<ProxyArgs>),
     #[command(hide = true, about = "Internal route compatibility entrypoint")]
     Route(RouteArgs),
     #[command(hide = true, about = "Internal reverse compatibility entrypoint")]

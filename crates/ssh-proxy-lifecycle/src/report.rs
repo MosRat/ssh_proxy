@@ -124,7 +124,7 @@ impl PeerLifecycleReport {
     }
 
     pub fn to_redacted_value(&self) -> Value {
-        redact_value(&serde_json::to_value(self).unwrap_or_else(|_| Value::Null))
+        redact_value(&serde_json::to_value(self).unwrap_or(Value::Null))
     }
 }
 

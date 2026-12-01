@@ -1,12 +1,11 @@
-use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
+use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bytes::{Bytes, BytesMut};
 use tokio::{
     io::{self, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::{TcpListener, TcpStream, UdpSocket},
+    net::{TcpListener, UdpSocket},
     sync::{RwLock, mpsc},
-    time,
 };
 use tracing::{debug, info, warn};
 
@@ -22,7 +21,7 @@ use crate::{
 mod admin;
 pub(crate) mod egress;
 
-const TCP_AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+use ssh_proxy_transport::server::verify_token;
 
 pub async fn run(args: cli::RemoteArgs) -> Result<()> {
     if let Some(command) = args.command {
@@ -125,30 +124,6 @@ async fn run_tcp(addr: SocketAddr, token: Option<String>) -> Result<()> {
             }
         });
     }
-}
-
-async fn verify_token(stream: &mut TcpStream, expected: Option<&str>) -> Result<()> {
-    if let Some(expected) = expected {
-        time::timeout(TCP_AUTH_TIMEOUT, async {
-            let mut len = [0_u8; 2];
-            stream.read_exact(&mut len).await?;
-            let len = u16::from_be_bytes(len) as usize;
-            let mut token = vec![0_u8; len];
-            stream.read_exact(&mut token).await?;
-            if token != expected.as_bytes() {
-                bail!("invalid token");
-            }
-            Ok(())
-        })
-        .await
-        .with_context(|| {
-            format!(
-                "remote TCP auth timed out after {}s",
-                TCP_AUTH_TIMEOUT.as_secs()
-            )
-        })??;
-    }
-    Ok(())
 }
 
 pub async fn run_transport<R, W>(reader: R, writer: W) -> Result<()>

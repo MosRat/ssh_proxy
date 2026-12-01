@@ -127,7 +127,7 @@ pub(super) async fn peer_registry_health(config: Option<&config::AppConfig>) -> 
         });
     };
     let mut peers = config.peers.iter().collect::<Vec<_>>();
-    peers.sort_by(|(left, _), (right, _)| left.cmp(right));
+    peers.sort_by_key(|(left, _)| *left);
     let mut summaries = Vec::with_capacity(peers.len());
     for (alias, peer) in peers {
         let summary = peer_health(alias, peer).await;

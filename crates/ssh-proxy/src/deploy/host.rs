@@ -14,7 +14,7 @@ use super::{
     remote_commands::{
         default_persistent_remote_path, remote_clean_command, remote_doctor_command,
         remote_logs_command, remote_node_control_command, remote_node_control_json_command,
-        remote_restart_command, remote_status_command, remote_stop_command, sh_quote,
+        remote_restart_command, remote_status_command, remote_stop_command,
     },
 };
 
@@ -84,8 +84,11 @@ pub async fn host(mut args: cli::HostArgs, mut config: config::AppConfig) -> Res
             } else {
                 default_persistent_remote_path(&client, args.remote_os).await?
             };
-            let command = match args.command {
-                cli::HostCommand::Status => remote_status_command(&remote_path, args.remote_tcp),
+            let (command, stdin) = match args.command {
+                cli::HostCommand::Status => (
+                    remote_status_command(&remote_path, args.remote_tcp),
+                    Vec::new(),
+                ),
                 cli::HostCommand::NodeStatus => remote_node_control_command(
                     &remote_path,
                     args.remote_control,
@@ -110,7 +113,7 @@ pub async fn host(mut args: cli::HostArgs, mut config: config::AppConfig) -> Res
                         .clone()
                         .unwrap_or_else(|| format!("forward:{}->{}", route.listen, route.target));
                     let persist = !route.volatile;
-                    let proxy = node_daemon::proxy_args_from_node_forward(route);
+                    let proxy = node_daemon::proxy_args_from_node_forward(*route);
                     let request = node_daemon::NodeRequest::route_start_forward(id, persist, proxy)
                         .to_value()?;
                     remote_node_control_json_command(
@@ -125,7 +128,7 @@ pub async fn host(mut args: cli::HostArgs, mut config: config::AppConfig) -> Res
                         format!("reverse:{}<-{}", route.remote_listen, route.target)
                     });
                     let persist = !route.volatile;
-                    let reverse = node_daemon::reverse_args_from_node_reverse(route);
+                    let reverse = node_daemon::reverse_args_from_node_reverse(*route);
                     let request =
                         node_daemon::NodeRequest::route_start_reverse(id, persist, reverse, None)
                             .to_value()?;
@@ -158,29 +161,40 @@ pub async fn host(mut args: cli::HostArgs, mut config: config::AppConfig) -> Res
                     &remote_path,
                     args.remote_control,
                     args.remote_token.as_deref(),
-                    "routes",
+                    "route_list",
                 ),
-                cli::HostCommand::NodeConnect { profile } => remote_node_control_command(
+                cli::HostCommand::NodeConnect { profile } => remote_node_control_json_command(
                     &remote_path,
                     args.remote_control,
                     args.remote_token.as_deref(),
-                    &format!("connect {}", sh_quote(&profile)),
+                    &serde_json::json!({"cmd":"connect","profile":profile}),
                 ),
-                cli::HostCommand::NodeDisconnect { profile } => remote_node_control_command(
+                cli::HostCommand::NodeDisconnect { profile } => remote_node_control_json_command(
                     &remote_path,
                     args.remote_control,
                     args.remote_token.as_deref(),
-                    &format!("disconnect {}", sh_quote(&profile)),
+                    &serde_json::json!({"cmd":"disconnect","profile":profile}),
                 ),
                 cli::HostCommand::Exec(_) => unreachable!(),
-                cli::HostCommand::Stop => remote_stop_command(args.remote_tcp),
-                cli::HostCommand::Restart => remote_restart_command(&remote_path, &install_args),
-                cli::HostCommand::Logs { lines } => remote_logs_command(args.remote_tcp, lines),
-                cli::HostCommand::Clean => remote_clean_command(&remote_path, args.remote_tcp),
-                cli::HostCommand::Doctor => remote_doctor_command(&remote_path, args.remote_tcp),
+                cli::HostCommand::Stop => (remote_stop_command(args.remote_tcp), Vec::new()),
+                cli::HostCommand::Restart => (
+                    remote_restart_command(&remote_path, &install_args),
+                    Vec::new(),
+                ),
+                cli::HostCommand::Logs { lines } => {
+                    (remote_logs_command(args.remote_tcp, lines), Vec::new())
+                }
+                cli::HostCommand::Clean => (
+                    remote_clean_command(&remote_path, args.remote_tcp),
+                    Vec::new(),
+                ),
+                cli::HostCommand::Doctor => (
+                    remote_doctor_command(&remote_path, args.remote_tcp),
+                    Vec::new(),
+                ),
                 cli::HostCommand::Start => unreachable!(),
             };
-            let output = client.exec_output(command).await?;
+            let output = client.exec_output_with_stdin(command, Some(stdin)).await?;
             print!("{output}");
         }
     }

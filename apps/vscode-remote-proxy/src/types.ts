@@ -42,7 +42,6 @@ export interface RemoteProxyConfig {
   readonly healthCheckEnabled: boolean;
   readonly healthCheckIntervalSeconds: number;
   readonly healthCheckFailureThreshold: number;
-  readonly applyVscodeSettings: boolean;
   readonly applyRemoteMachineSettings: boolean;
   readonly applyTerminalEnv: boolean;
   readonly applyGitConfig: boolean;

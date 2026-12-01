@@ -101,6 +101,13 @@ pub(crate) struct PeerLifecycleSpec {
     pub(crate) rollback_policy: RollbackPolicy,
 }
 
+#[derive(Default)]
+pub(crate) struct LocalDaemonConnection {
+    pub(crate) control_endpoint: Option<String>,
+    pub(crate) transport: Option<SocketAddr>,
+    pub(crate) token: Option<String>,
+}
+
 impl PeerLifecycleSpec {
     pub(crate) fn remote_peer(
         target: impl Into<String>,
@@ -129,9 +136,7 @@ impl PeerLifecycleSpec {
         binary_path: impl Into<String>,
         provider: ServiceProviderKind,
         service_name: impl Into<String>,
-        control_endpoint: Option<String>,
-        transport: Option<SocketAddr>,
-        token: Option<String>,
+        connection: LocalDaemonConnection,
         state_dir: impl Into<String>,
     ) -> Self {
         Self {
@@ -146,9 +151,9 @@ impl PeerLifecycleSpec {
             provider,
             service_name: service_name.into(),
             binary_path: binary_path.into(),
-            transport,
-            control_endpoint,
-            token,
+            transport: connection.transport,
+            control_endpoint: connection.control_endpoint,
+            token: connection.token,
             state_dir: state_dir.into(),
             rollback_policy: RollbackPolicy::StopAndRestore,
         }

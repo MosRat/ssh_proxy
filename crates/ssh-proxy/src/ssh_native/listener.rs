@@ -9,6 +9,7 @@ use crate::{cli, socks};
 use super::{State, control};
 
 pub async fn run_with_state(args: cli::ProxyArgs, state: Arc<State>) -> Result<()> {
+    let _shutdown = crate::legacy_control::ShutdownOnDrop(state.clone());
     if let Some(addr) = args.control_listen {
         let control_state = state.clone();
         tokio::spawn(async move {

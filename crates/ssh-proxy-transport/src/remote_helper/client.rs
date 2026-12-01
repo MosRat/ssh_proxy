@@ -219,8 +219,12 @@ async fn open_quic_transport(
         bail!("QUIC mTLS is not implemented yet; use tls-tcp for mTLS");
     }
     let roots = peer_transport::load_cert_chain(ca)?;
-    let mut endpoint = quinn::Endpoint::client(SocketAddr::from(([0, 0, 0, 0], 0)))
-        .context("failed to create QUIC client endpoint")?;
+    let mut endpoint = quinn::Endpoint::client(if addr.is_ipv6() {
+        SocketAddr::from(([0u16; 8], 0))
+    } else {
+        SocketAddr::from(([0u8; 4], 0))
+    })
+    .context("failed to create QUIC client endpoint")?;
     endpoint.set_default_client_config(peer_transport::quic_client_config(roots, intent.quic)?);
     let connecting = endpoint
         .connect(addr, &intent.remote_name)
@@ -245,6 +249,7 @@ async fn open_quic_transport(
     .await?
     .context("failed to open QUIC peer stream")?;
     let mut stream = QuicBiStream::with_lifetime(send, recv, connection, endpoint);
+    send_transport_token(&mut stream, intent.remote_token.as_deref()).await?;
     peer_transport::client_handshake(&mut stream, local_node_name.to_string(), PeerProtocol::Quic)
         .await?;
     Ok(opened_remote(stream, PeerProtocol::Quic))
@@ -289,6 +294,9 @@ async fn open_tls_transport(
     )
     .await?
     .context("failed to establish remote TLS transport")?;
+    if intent.remote_client_cert.is_none() {
+        send_transport_token(&mut stream, intent.remote_token.as_deref()).await?;
+    }
     peer_transport::client_handshake(
         &mut stream,
         local_node_name.to_string(),
@@ -298,7 +306,7 @@ async fn open_tls_transport(
     Ok(opened_remote(stream, PeerProtocol::TlsTcp))
 }
 
-async fn send_transport_token<S>(stream: &mut S, token: Option<&str>) -> Result<()>
+pub async fn send_transport_token<S>(stream: &mut S, token: Option<&str>) -> Result<()>
 where
     S: AsyncWrite + Unpin,
 {

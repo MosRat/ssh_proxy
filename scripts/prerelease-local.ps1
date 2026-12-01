@@ -69,7 +69,7 @@ function Stop-RepoSshProxyProcesses {
     if ($env:OS -ne "Windows_NT") {
         return
     }
-    $rootFull = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
+    $rootFull = [System.IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
     $processes = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
         Where-Object {
             $_.Name -eq "ssh_proxy.exe" -and

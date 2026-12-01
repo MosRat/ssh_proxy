@@ -38,7 +38,7 @@ export async function detectLocalProxy(config: RemoteProxyConfig): Promise<Local
 
 export function makeRemoteProxyUrl(local: LocalProxy, remoteBindHost: string, remotePort: number): string {
   const url = new URL(local.url);
-  url.hostname = remoteBindHost;
+  url.hostname = remoteBindHost.includes(':') && !remoteBindHost.startsWith('[') ? `[${remoteBindHost}]` : remoteBindHost;
   url.port = String(remotePort);
   return url.toString();
 }

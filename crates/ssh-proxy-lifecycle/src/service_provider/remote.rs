@@ -146,42 +146,61 @@ pub fn remote_auto_install_command(spec: &RemotePeerServiceSpec) -> String {
     )
 }
 
+fn valid_service_paths(spec: &RemotePeerServiceSpec) -> bool {
+    [
+        Some(spec.remote_path.as_str()),
+        spec.remote_tls_cert.as_deref(),
+        spec.remote_tls_key.as_deref(),
+        spec.remote_tls_client_ca.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .all(|path| !path.chars().any(char::is_control))
+}
+
 pub fn remote_systemd_install_command(spec: &RemotePeerServiceSpec) -> String {
-    let escaped = sh_quote(&spec.remote_path);
-    let token_arg = token_arg(spec.remote_token.as_deref());
-    let extra_args = node_daemon_extra_args(spec);
+    if !valid_service_paths(spec) {
+        return "exit 1".into();
+    }
+    let escaped = systemd_quote(&spec.remote_path);
+    let extra_args = render_args(spec, systemd_quote);
     format!(
-        "set -eu; systemctl --user show-environment >/dev/null; if command -v loginctl >/dev/null 2>&1; then loginctl enable-linger \"$(id -un)\" >/dev/null 2>&1 || true; fi; mkdir -p ~/.config/systemd/user; cat > ~/.config/systemd/user/ssh-proxy-helper.service <<'EOF'\n[Unit]\nDescription=ssh_proxy node daemon\nAfter=network-online.target\nWants=network-online.target\nStartLimitIntervalSec=0\n[Service]\nExecStart={} node daemon --transport {} --control tcp://{}{}{}\nRestart=always\nRestartSec=3\nKillSignal=SIGINT\n[Install]\nWantedBy=default.target\nEOF\nsystemctl --user daemon-reload && systemctl --user enable ssh-proxy-helper.service && systemctl --user restart ssh-proxy-helper.service",
-        escaped, spec.remote_tcp, spec.remote_control, token_arg, extra_args
+        "set -eu; systemctl --user show-environment >/dev/null; if command -v loginctl >/dev/null 2>&1; then loginctl enable-linger \"$(id -un)\" >/dev/null 2>&1 || true; fi; mkdir -p ~/.config/systemd/user; cat > ~/.config/systemd/user/ssh-proxy-helper.service <<'EOF'\n[Unit]\nDescription=ssh_proxy node daemon\nAfter=network-online.target\nWants=network-online.target\nStartLimitIntervalSec=0\n[Service]\nExecStart={} node daemon --transport {} --control tcp://{}{}\nRestart=always\nRestartSec=3\nKillSignal=SIGINT\n[Install]\nWantedBy=default.target\nEOF\nsystemctl --user daemon-reload && systemctl --user enable ssh-proxy-helper.service && systemctl --user restart ssh-proxy-helper.service",
+        escaped, spec.remote_tcp, spec.remote_control, extra_args
     )
 }
 
 pub fn remote_launchd_install_command(spec: &RemotePeerServiceSpec) -> String {
-    let token_arg = token_arg(spec.remote_token.as_deref());
-    let extra_args = node_daemon_extra_args(spec);
-    let plist = "$HOME/Library/LaunchAgents/com.ssh-proxy.helper.plist";
+    if !valid_service_paths(spec) {
+        return "exit 1".into();
+    }
+    let plist = r#""$HOME/Library/LaunchAgents/com.ssh-proxy.helper.plist""#;
     format!(
-        "set -eu; mkdir -p \"$HOME/Library/LaunchAgents\"; cat > {plist} <<'EOF'\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>com.ssh-proxy.helper</string>\n<key>ProgramArguments</key><array><string>{remote_path}</string><string>node</string><string>daemon</string><string>--transport</string><string>{remote_tcp}</string><string>--control</string><string>tcp://{remote_control}</string>{token_plist}{extra_plist}</array>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n<key>StandardOutPath</key><string>{home}/.ssh_proxy/log/launchd.log</string>\n<key>StandardErrorPath</key><string>{home}/.ssh_proxy/log/launchd.log</string>\n</dict></plist>\nEOF\nmkdir -p \"$HOME/.ssh_proxy/log\"; launchctl bootout gui/$(id -u) {plist} >/dev/null 2>&1 || true; launchctl bootstrap gui/$(id -u) {plist}; launchctl kickstart -k gui/$(id -u)/com.ssh-proxy.helper",
+        "set -eu; mkdir -p \"$HOME/Library/LaunchAgents\"; cat > {plist} <<'EOF'\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>com.ssh-proxy.helper</string>\n<key>ProgramArguments</key><array><string>{remote_path}</string><string>node</string><string>daemon</string><string>--transport</string><string>{remote_tcp}</string><string>--control</string><string>tcp://{remote_control}</string>{extra_plist}</array>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n<key>StandardOutPath</key><string>{home}/.ssh_proxy/log/launchd.log</string>\n<key>StandardErrorPath</key><string>{home}/.ssh_proxy/log/launchd.log</string>\n</dict></plist>\nEOF\nfor field in StandardOutPath StandardErrorPath; do plutil -replace \"$field\" -string \"$HOME/.ssh_proxy/log/launchd.log\" {plist}; done; mkdir -p \"$HOME/.ssh_proxy/log\"; launchctl bootout gui/$(id -u) {plist} >/dev/null 2>&1 || true; launchctl bootstrap gui/$(id -u) {plist}; launchctl kickstart -k gui/$(id -u)/com.ssh-proxy.helper",
         remote_path = xml_escape(&spec.remote_path),
         remote_tcp = spec.remote_tcp,
         remote_control = spec.remote_control,
-        token_plist = token_arg_to_plist(&token_arg),
-        extra_plist = extra_args_to_plist(&extra_args),
+        extra_plist = transport_args(spec)
+            .iter()
+            .map(|arg| format!("<string>{}</string>", xml_escape(arg)))
+            .collect::<String>(),
         home = "$HOME",
     )
 }
 
 pub fn remote_nohup_start_command(spec: &RemotePeerServiceSpec, stop_existing: bool) -> String {
+    if !valid_service_paths(spec) {
+        return "exit 1".into();
+    }
     let stop = if stop_existing {
         format!("{}; ", remote_nohup_stop_snippet(spec.remote_tcp))
     } else {
         String::new()
     };
-    let token_arg = token_arg(spec.remote_token.as_deref());
-    let extra_args = node_daemon_extra_args(spec);
+    let extra_args = render_args(spec, sh_quote);
     let (pidfile, childfile, logfile, scriptfile) = remote_nohup_files(spec.remote_tcp);
     format!(
-        "set -eu; mkdir -p \"$HOME/.ssh_proxy/run\" \"$HOME/.ssh_proxy/log\"; {stop} cat > {scriptfile} <<'EOF'\n#!/bin/sh\nset -u\ntrap 'if [ -f {childfile} ]; then child=$(cat {childfile} 2>/dev/null || true); [ -n \"$child\" ] && kill \"$child\" 2>/dev/null || true; fi; exit 0' INT TERM\nbackoff=1\nwhile :; do\n  echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) starting ssh_proxy node daemon\" >>{logfile}\n  {remote_path} node daemon --transport {remote_tcp} --control tcp://{remote_control}{token_arg}{extra_args} >>{logfile} 2>&1 &\n  child=$!\n  echo \"$child\" >{childfile}\n  wait \"$child\"\n  code=$?\n  echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) ssh_proxy node daemon exited status=$code; restarting in ${{backoff}}s\" >>{logfile}\n  sleep \"$backoff\"\n  if [ \"$backoff\" -lt 30 ]; then backoff=$((backoff * 2)); fi\ndone\nEOF\nchmod 700 {scriptfile}; nohup /bin/sh {scriptfile} >/dev/null 2>&1 < /dev/null & echo $! > {pidfile}; sleep 1; pid=$(cat {pidfile}); kill -0 \"$pid\"",
+        "set -eu; mkdir -p \"$HOME/.ssh_proxy/run\" \"$HOME/.ssh_proxy/log\"; {stop} cat > {scriptfile} <<'EOF'\n#!/bin/sh\nset -u\ntrap 'if [ -f {childfile} ]; then child=$(cat {childfile} 2>/dev/null || true); [ -n \"$child\" ] && kill \"$child\" 2>/dev/null || true; fi; exit 0' INT TERM\nbackoff=1\nwhile :; do\n  echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) starting ssh_proxy node daemon\" >>{logfile}\n  {remote_path} node daemon --transport {remote_tcp} --control tcp://{remote_control}{extra_args} >>{logfile} 2>&1 &\n  child=$!\n  echo \"$child\" >{childfile}\n  wait \"$child\"\n  code=$?\n  echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) ssh_proxy node daemon exited status=$code; restarting in ${{backoff}}s\" >>{logfile}\n  sleep \"$backoff\"\n  if [ \"$backoff\" -lt 30 ]; then backoff=$((backoff * 2)); fi\ndone\nEOF\nchmod 700 {scriptfile}; nohup /bin/sh {scriptfile} >/dev/null 2>&1 < /dev/null & echo $! > {pidfile}; sleep 1; pid=$(cat {pidfile}); kill -0 \"$pid\"",
         remote_path = sh_quote(&spec.remote_path),
         remote_tcp = spec.remote_tcp,
         remote_control = spec.remote_control,
@@ -189,23 +208,21 @@ pub fn remote_nohup_start_command(spec: &RemotePeerServiceSpec, stop_existing: b
 }
 
 pub fn remote_schtasks_install_command(spec: &RemotePeerServiceSpec) -> String {
-    let token_arg = spec
-        .remote_token
-        .as_deref()
-        .map(|token| format!(" --token {}", windows_cmd_quote(token)))
-        .unwrap_or_default();
-    let command = format!(
-        "{} node daemon --transport {} --control tcp://{}{}{}",
-        windows_cmd_quote(&spec.remote_path),
+    if !valid_service_paths(spec) {
+        return "exit 1".into();
+    }
+    let args = format!(
+        "node daemon --transport {} --control tcp://{}{}",
         spec.remote_tcp,
         spec.remote_control,
-        token_arg,
-        windows_extra_args(spec)
+        render_args(spec, windows_cmd_quote)
     );
-    format!(
-        "schtasks /Create /TN ssh_proxy_helper /SC ONLOGON /RL LIMITED /F /TR {task} && schtasks /Run /TN ssh_proxy_helper",
-        task = windows_cmd_quote(&command),
-    )
+    let script = format!(
+        "$ErrorActionPreference='Stop'; $exe=[Environment]::ExpandEnvironmentVariables('{}'); $action=New-ScheduledTaskAction -Execute $exe -Argument '{}'; $trigger=New-ScheduledTaskTrigger -AtLogOn -User ([Environment]::UserName); Register-ScheduledTask -TaskName ssh_proxy_helper -Action $action -Trigger $trigger -Force | Out-Null; Start-ScheduledTask -TaskName ssh_proxy_helper",
+        spec.remote_path.replace('\'', "''"),
+        args.replace('\'', "''")
+    );
+    ssh_proxy_core::command::powershell_command(&script)
 }
 
 pub fn remote_write_peer_artifact_command(
@@ -307,60 +324,43 @@ fn health_report_bytes(service_manager: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-fn node_daemon_extra_args(spec: &RemotePeerServiceSpec) -> String {
-    let mut out = String::new();
-    if let Some(addr) = spec.remote_tls_transport {
-        out.push_str(&format!(" --tls-transport {addr}"));
+fn transport_args(spec: &RemotePeerServiceSpec) -> Vec<String> {
+    let mut args = Vec::new();
+    for (flag, value) in [
+        (
+            "--tls-transport",
+            spec.remote_tls_transport.map(|a| a.to_string()),
+        ),
+        (
+            "--quic-transport",
+            spec.remote_quic_transport.map(|a| a.to_string()),
+        ),
+        ("--tls-cert", spec.remote_tls_cert.clone()),
+        ("--tls-key", spec.remote_tls_key.clone()),
+        ("--tls-client-ca", spec.remote_tls_client_ca.clone()),
+    ] {
+        if let Some(value) = value {
+            args.extend([flag.to_string(), value]);
+        }
     }
-    if let Some(addr) = spec.remote_quic_transport {
-        out.push_str(&format!(" --quic-transport {addr}"));
-    }
-    if let Some(path) = &spec.remote_tls_cert {
-        out.push_str(&format!(" --tls-cert {}", sh_quote(path)));
-    }
-    if let Some(path) = &spec.remote_tls_key {
-        out.push_str(&format!(" --tls-key {}", sh_quote(path)));
-    }
-    if let Some(path) = &spec.remote_tls_client_ca {
-        out.push_str(&format!(" --tls-client-ca {}", sh_quote(path)));
-    }
-    out
+    args
 }
 
-fn windows_extra_args(spec: &RemotePeerServiceSpec) -> String {
-    let mut out = String::new();
-    if let Some(addr) = spec.remote_tls_transport {
-        out.push_str(&format!(" --tls-transport {addr}"));
-    }
-    if let Some(addr) = spec.remote_quic_transport {
-        out.push_str(&format!(" --quic-transport {addr}"));
-    }
-    out
+fn render_args(spec: &RemotePeerServiceSpec, quote: fn(&str) -> String) -> String {
+    transport_args(spec)
+        .into_iter()
+        .map(|arg| format!(" {}", quote(&arg)))
+        .collect()
 }
 
-fn token_arg(token: Option<&str>) -> String {
-    token
-        .map(|token| format!(" --token {}", sh_quote(token)))
-        .unwrap_or_default()
-}
-
-fn token_arg_to_plist(token_arg: &str) -> String {
-    if token_arg.is_empty() {
-        return String::new();
-    }
-    token_arg
-        .split_whitespace()
-        .map(|part| format!("<string>{}</string>", xml_escape(part.trim_matches('\''))))
-        .collect::<Vec<_>>()
-        .join("")
-}
-
-fn extra_args_to_plist(extra_args: &str) -> String {
-    extra_args
-        .split_whitespace()
-        .map(|part| format!("<string>{}</string>", xml_escape(part.trim_matches('\''))))
-        .collect::<Vec<_>>()
-        .join("")
+fn systemd_quote(arg: &str) -> String {
+    format!(
+        "\"{}\"",
+        arg.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('%', "%%")
+            .replace('$', "$$")
+    )
 }
 
 fn sh_quote(value: &str) -> String {
@@ -441,7 +441,7 @@ mod tests {
         let command = remote_systemd_install_command(&spec);
 
         assert!(command.contains("systemctl --user daemon-reload"));
-        assert!(command.contains("ExecStart='/home/me/bin/ssh_proxy' node daemon"));
+        assert!(command.contains("ExecStart=\"/home/me/bin/ssh_proxy\" node daemon"));
         assert!(!command.contains("install_report.json"));
         assert!(!command.contains("\"service_manager\""));
     }

@@ -26,9 +26,11 @@ async fn lifecycle_workflow_runs_commands_and_reports_healthy() {
         "ssh_proxy",
         crate::peer_lifecycle::service_provider::ServiceProviderKind::SystemdUser,
         "ssh_proxy",
-        Some("tcp://127.0.0.1:19081".to_string()),
-        Some("127.0.0.1:19080".parse().unwrap()),
-        None,
+        crate::peer_lifecycle::spec::LocalDaemonConnection {
+            control_endpoint: Some("tcp://127.0.0.1:19081".to_string()),
+            transport: Some("127.0.0.1:19080".parse().unwrap()),
+            token: None,
+        },
         "$HOME/.ssh_proxy",
     );
 
@@ -64,9 +66,7 @@ async fn lifecycle_plan_emits_operation_events() {
         "ssh_proxy",
         crate::peer_lifecycle::service_provider::ServiceProviderKind::SystemdUser,
         "ssh_proxy",
-        None,
-        None,
-        None,
+        Default::default(),
         "$HOME/.ssh_proxy",
     );
     let mut sink = VecLifecycleEventSink::default();
@@ -104,9 +104,7 @@ async fn lifecycle_workflow_fails_on_nonzero_command() {
         "ssh_proxy",
         crate::peer_lifecycle::service_provider::ServiceProviderKind::SystemdUser,
         "ssh_proxy",
-        None,
-        None,
-        None,
+        Default::default(),
         "$HOME/.ssh_proxy",
     );
 
@@ -137,9 +135,7 @@ async fn lifecycle_action_plan_runs_structured_actions() {
         "ssh_proxy",
         crate::peer_lifecycle::service_provider::ServiceProviderKind::SystemdUser,
         "ssh_proxy",
-        None,
-        None,
-        None,
+        Default::default(),
         "$HOME/.ssh_proxy",
     );
     let mut sink = VecLifecycleEventSink::default();

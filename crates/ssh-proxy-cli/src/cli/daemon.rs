@@ -41,7 +41,7 @@ pub enum DaemonCommand {
         source: Option<PathBuf>,
     },
     #[command(about = "Run the daemon control plane in the foreground")]
-    Serve(NodeDaemonArgs),
+    Serve(Box<NodeDaemonArgs>),
 }
 
 #[derive(Debug, Clone, Parser)]
@@ -283,7 +283,7 @@ pub struct VscodeArgs {
 #[derive(Debug, Clone, Subcommand)]
 pub enum VscodeCommand {
     #[command(about = "Ensure a VS Code Remote SSH proxy session")]
-    Up(VscodeUpArgs),
+    Up(Box<VscodeUpArgs>),
     #[command(about = "Show status for a VS Code workspace session")]
     Status(VscodeStatusArgs),
     #[command(about = "Apply remote VS Code/Git/env proxy settings")]

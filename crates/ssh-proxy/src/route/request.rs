@@ -29,10 +29,10 @@ pub(crate) fn route_start_request_with_reason(
         node_daemon::NodeRequest::route_start_forward(id, persist, proxy),
         "route_start",
     );
-    if let Some(reason) = fallback_reason {
-        if let Some(object) = request.as_object_mut() {
-            object.insert("fallback_reason".to_string(), json!(reason));
-        }
+    if let Some(reason) = fallback_reason
+        && let Some(object) = request.as_object_mut()
+    {
+        object.insert("fallback_reason".to_string(), json!(reason));
     }
     request
 }

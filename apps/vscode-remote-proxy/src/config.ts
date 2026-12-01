@@ -26,7 +26,6 @@ export function readConfig(): RemoteProxyConfig {
     healthCheckEnabled: config.get<boolean>('forward.healthCheckEnabled', true),
     healthCheckIntervalSeconds: config.get<number>('forward.healthCheckIntervalSeconds', 10),
     healthCheckFailureThreshold: config.get<number>('forward.healthCheckFailureThreshold', 2),
-    applyVscodeSettings: config.get<boolean>('apply.vscodeSettings', false),
     applyRemoteMachineSettings: config.get<boolean>('apply.remoteMachineSettings', true),
     applyTerminalEnv: config.get<boolean>('apply.terminalEnv', true),
     applyGitConfig: config.get<boolean>('apply.gitConfig', true),

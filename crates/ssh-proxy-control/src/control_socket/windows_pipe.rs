@@ -7,9 +7,9 @@ use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptor
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 
 const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
-const CONTROL_PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
+const CONTROL_PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)";
 
-pub(super) fn create_server(path: &str) -> Result<NamedPipeServer> {
+pub(super) fn create_server(path: &str, first: bool) -> Result<NamedPipeServer> {
     let security = PipeSecurityDescriptor::from_sddl(CONTROL_PIPE_SDDL)
         .context("failed to prepare named pipe security descriptor")?;
     let mut attributes = security.attributes();
@@ -17,6 +17,8 @@ pub(super) fn create_server(path: &str) -> Result<NamedPipeServer> {
     // descriptor remains alive until CreateNamedPipeW returns.
     unsafe {
         ServerOptions::new()
+            .first_pipe_instance(first)
+            .reject_remote_clients(true)
             .create_with_security_attributes_raw(
                 path,
                 (&mut attributes as *mut SECURITY_ATTRIBUTES).cast::<c_void>(),

@@ -1,3 +1,4 @@
+use crate::peer_lifecycle::connection::TransportAvailability;
 use std::net::SocketAddr;
 
 use anyhow::Result;
@@ -41,7 +42,7 @@ pub(crate) fn remote_direct_host_args(
     }
     Ok(cli::HostArgs {
         target: args.target.clone(),
-        command: cli::HostCommand::NodeForward(forward),
+        command: cli::HostCommand::NodeForward(Box::new(forward)),
         ssh_args: args.ssh_args.clone(),
         user: args.user.clone(),
         port: args.ssh_port,
@@ -177,11 +178,15 @@ pub(crate) fn node_forward_from_route(
         args,
         profile,
         defaults,
-        remote_quic,
-        remote_tls,
-        allow_plain_tcp,
-        remote_side_listens,
-        peer_lifecycle::connection::persistent_peer_ready(config.peers.get(&args.target)),
+        TransportAvailability {
+            remote_quic,
+            remote_tls,
+            allow_plain_tcp,
+            remote_side_listens,
+            persistent_peer_ready: peer_lifecycle::connection::persistent_peer_ready(
+                config.peers.get(&args.target),
+            ),
+        },
     )?;
     Ok(cli::NodeForwardArgs {
         target,

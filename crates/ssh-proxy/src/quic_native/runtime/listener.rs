@@ -1,10 +1,7 @@
-use std::{net::SocketAddr, sync::Arc};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::{TcpListener, TcpStream},
-};
+use tokio::net::TcpListener;
 use tracing::{debug, info, warn};
 
 use crate::{cli, socks};
@@ -12,10 +9,11 @@ use crate::{cli, socks};
 use super::{State, StateSlot};
 
 pub async fn run_with_state(args: cli::ProxyArgs, state: Arc<State>) -> Result<()> {
+    let _shutdown = crate::legacy_control::ShutdownOnDrop(state.clone());
     if let Some(addr) = args.control_listen {
         let control_state = state.clone();
         tokio::spawn(async move {
-            if let Err(err) = run_control_server(addr, control_state).await {
+            if let Err(err) = crate::legacy_control::run_control_server(addr, control_state).await {
                 warn!(%addr, error = %err, "quic-native control server stopped");
             }
         });
@@ -65,55 +63,14 @@ pub async fn run_with_slot(args: cli::ProxyArgs, slot: Arc<StateSlot>) -> Result
     result
 }
 
-async fn run_control_server(addr: SocketAddr, state: Arc<State>) -> Result<()> {
-    let listener = TcpListener::bind(addr)
-        .await
-        .with_context(|| format!("failed to bind quic-native control listener {addr}"))?;
-    info!(%addr, "quic-native control listener ready");
-    loop {
-        tokio::select! {
-            accept = listener.accept() => {
-                let (stream, peer) = accept?;
-                let state = state.clone();
-                tokio::spawn(async move {
-                    if let Err(err) = handle_control(stream, state).await {
-                        warn!(%peer, error = %err, "quic-native control request failed");
-                    }
-                });
-            }
-            _ = state.shutdown_notified() => break,
-        }
+impl crate::legacy_control::LegacyControl for State {
+    async fn status(&self) -> anyhow::Result<String> {
+        self.status_json().await
     }
-    Ok(())
-}
-
-async fn handle_control(stream: TcpStream, state: Arc<State>) -> Result<()> {
-    let (reader, mut writer) = stream.into_split();
-    let mut reader = BufReader::new(reader);
-    let mut command = String::new();
-    reader.read_line(&mut command).await?;
-    match command.trim().to_ascii_lowercase().as_str() {
-        "status" | "" => {
-            writer
-                .write_all(state.status_json().await?.as_bytes())
-                .await?
-        }
-        "shutdown" => {
-            state.request_shutdown();
-            writer
-                .write_all(b"{\"ok\":true,\"message\":\"shutdown requested\"}\n")
-                .await?;
-        }
-        other => {
-            let response = serde_json::json!({
-                "ok": false,
-                "error": format!("unknown command {other:?}; expected status or shutdown")
-            });
-            writer
-                .write_all(format!("{}\n", serde_json::to_string_pretty(&response)?).as_bytes())
-                .await?;
-        }
+    fn shutdown(&self) {
+        self.request_shutdown();
     }
-    writer.shutdown().await.ok();
-    Ok(())
+    async fn stopped(&self) {
+        self.shutdown_notified().await;
+    }
 }

@@ -18,13 +18,13 @@ pub(crate) async fn rotate_remote_peer_token(
     } else {
         default_persistent_remote_path(&client, args.remote_os).await?
     };
-    let command = remote_node_control_command(
+    let (command, stdin) = remote_node_control_command(
         &remote_path,
         args.remote_control,
         args.remote_token.as_deref(),
-        "token-rotate",
+        "token_rotate",
     );
-    let output = client.exec_output(command).await?;
+    let output = client.exec_output_with_stdin(command, Some(stdin)).await?;
     let response: Value = serde_json::from_str(&output)
         .with_context(|| format!("failed to parse remote token rotation from {}", args.target))?;
     if response["ok"] != true {
@@ -36,16 +36,15 @@ pub(crate) async fn rotate_remote_peer_token(
         .ok_or_else(|| anyhow::anyhow!("remote token rotation did not return a token"))?
         .to_string();
     args.remote_token = Some(new_token.clone());
-    let descriptor = match remote_node_control_command(
+    let (command, stdin) = remote_node_control_command(
         &remote_path,
         args.remote_control,
         args.remote_token.as_deref(),
         "descriptor",
-    ) {
-        command => match client.exec_output(command).await {
-            Ok(output) => serde_json::from_str::<Value>(&output).ok(),
-            Err(_) => None,
-        },
+    );
+    let descriptor = match client.exec_output_with_stdin(command, Some(stdin)).await {
+        Ok(output) => serde_json::from_str::<Value>(&output).ok(),
+        Err(_) => None,
     };
     if let Some(descriptor) = &descriptor {
         apply_descriptor_to_install_args(descriptor, &mut args);

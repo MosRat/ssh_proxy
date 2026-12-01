@@ -116,8 +116,8 @@ pub enum HostCommand {
     NodeStatus,
     NodeDescriptor,
     NodeLinks,
-    NodeForward(NodeForwardArgs),
-    NodeReverse(NodeReverseArgs),
+    NodeForward(Box<NodeForwardArgs>),
+    NodeReverse(Box<NodeReverseArgs>),
     NodeStopRoute {
         id: String,
     },

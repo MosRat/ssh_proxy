@@ -1,3 +1,5 @@
+use self::report::DescriptorStatusInput;
+use self::report::LifecycleReportInput;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
@@ -25,6 +27,14 @@ use report::{
     now_unix, peer_status_from_descriptor, remote_dependency_report, remote_peer_lifecycle_report,
     remote_peer_lifecycle_report_record, remote_transport_protocols,
 };
+
+#[derive(Clone, Copy)]
+struct RemotePeerJob<'a> {
+    alias: &'a str,
+    job_id: &'a str,
+    job_kind: &'a str,
+    spec: Option<&'a ProxySessionSpec>,
+}
 
 impl NodeManager {
     pub(super) async fn remote_peer_ensure(
@@ -230,26 +240,28 @@ impl NodeManager {
 
     async fn remote_peer_phase(
         &self,
-        alias: &str,
-        job_id: &str,
-        job_kind: &str,
-        spec: Option<&ProxySessionSpec>,
+        job: RemotePeerJob<'_>,
         install_args: &cli::InstallRemoteArgs,
         phase: JobPhase,
-        _progress: u8,
         message: &str,
     ) -> Result<JobRecord> {
-        let report = remote_peer_lifecycle_report_record(
+        let RemotePeerJob {
             alias,
-            lifecycle_phase_from_job(phase),
-            peer_lifecycle::workflow::LifecycleOperation::Ensure,
-            Some(install_args),
-            install_args.remote_path.as_deref(),
-            "auto",
-            None,
-            None,
-            0,
-        );
+            job_id,
+            job_kind,
+            spec,
+        } = job;
+        let report = remote_peer_lifecycle_report_record(LifecycleReportInput {
+            alias,
+            phase: lifecycle_phase_from_job(phase),
+            operation: peer_lifecycle::workflow::LifecycleOperation::Ensure,
+            install_args: Some(install_args),
+            remote_path: install_args.remote_path.as_deref(),
+            service_manager: "auto",
+            blocker: None,
+            last_error: None,
+            recovery_attempts: 0,
+        });
         let mut sink = RemotePeerLifecycleSink {
             manager: self,
             alias,
@@ -274,14 +286,17 @@ impl NodeManager {
 
     async fn record_peer_waiting(
         &self,
-        alias: &str,
-        job_id: &str,
-        job_kind: &str,
-        spec: Option<&ProxySessionSpec>,
+        job: RemotePeerJob<'_>,
         install_args: &cli::InstallRemoteArgs,
         last_error: Option<String>,
         message: &str,
     ) -> Result<()> {
+        let RemotePeerJob {
+            alias,
+            job_id,
+            job_kind,
+            spec,
+        } = job;
         let job = self
             .jobs
             .upsert(
@@ -305,17 +320,17 @@ impl NodeManager {
         if let Some(existing) = self.state.peer_status(alias).await {
             self.state
                 .upsert_peer_status(PeerStatusRecord {
-                    install: Some(remote_peer_lifecycle_report(
+                    install: Some(remote_peer_lifecycle_report(LifecycleReportInput {
                         alias,
-                        peer_lifecycle::workflow::PeerLifecyclePhase::InspectDescriptor,
-                        peer_lifecycle::workflow::LifecycleOperation::Ensure,
-                        Some(install_args),
-                        install_args.remote_path.as_deref(),
-                        "auto",
-                        None,
-                        last_error.as_deref(),
-                        existing.recovery_attempts,
-                    )),
+                        phase: peer_lifecycle::workflow::PeerLifecyclePhase::InspectDescriptor,
+                        operation: peer_lifecycle::workflow::LifecycleOperation::Ensure,
+                        install_args: Some(install_args),
+                        remote_path: install_args.remote_path.as_deref(),
+                        service_manager: "auto",
+                        blocker: None,
+                        last_error: last_error.as_deref(),
+                        recovery_attempts: existing.recovery_attempts,
+                    })),
                     last_error,
                     retry_after_ms: Some(250),
                     ..existing
@@ -350,19 +365,19 @@ impl NodeManager {
             self.state.upsert_session_from_job(spec, &job, None).await?;
         }
         self.state
-            .upsert_peer_status(peer_status_from_descriptor(
+            .upsert_peer_status(peer_status_from_descriptor(DescriptorStatusInput {
                 alias,
-                &result.descriptor,
-                result.remote_control,
-                result.remote_tcp,
-                "adopted",
-                "inspect_descriptor",
-                "unknown",
-                0,
-                Some(install_args),
-                Some(&result.remote_path),
-                peer_lifecycle::workflow::LifecycleOperation::Ensure,
-            ))
+                descriptor: &result.descriptor,
+                remote_control: result.remote_control,
+                remote_tcp: result.remote_tcp,
+                install_state: "adopted",
+                install_phase: "inspect_descriptor",
+                service_manager: "unknown",
+                recovery_attempts: 0,
+                install_args: Some(install_args),
+                remote_path: Some(&result.remote_path),
+                operation: peer_lifecycle::workflow::LifecycleOperation::Ensure,
+            }))
             .await?;
         self.finish_direct_remote_peer_job(alias, job_id, job_kind, spec)
             .await?;
@@ -403,19 +418,19 @@ impl NodeManager {
                 }
             })
         });
-        let mut status = peer_status_from_descriptor(
+        let mut status = peer_status_from_descriptor(DescriptorStatusInput {
             alias,
-            &descriptor,
-            result.remote_control,
-            result.remote_tcp,
-            "healthy",
-            "start_service",
-            &result.service_manager,
-            0,
-            Some(install_args),
-            Some(&result.remote_path),
-            peer_lifecycle::workflow::LifecycleOperation::Ensure,
-        );
+            descriptor: &descriptor,
+            remote_control: result.remote_control,
+            remote_tcp: result.remote_tcp,
+            install_state: "healthy",
+            install_phase: "start_service",
+            service_manager: &result.service_manager,
+            recovery_attempts: 0,
+            install_args: Some(install_args),
+            remote_path: Some(&result.remote_path),
+            operation: peer_lifecycle::workflow::LifecycleOperation::Ensure,
+        });
         if let Some(install_report) = &result.install_report {
             status.install = Some(install_report.clone());
         }
@@ -591,19 +606,19 @@ mod tests {
             }
         });
         let args = install_args();
-        let status = peer_status_from_descriptor(
-            "edge",
-            &descriptor,
-            "127.0.0.1:19081".parse().unwrap(),
-            "127.0.0.1:19080".parse().unwrap(),
-            "healthy",
-            "start_service",
-            "systemd_user",
-            1,
-            Some(&args),
-            Some("/home/me/bin/ssh_proxy"),
-            peer_lifecycle::workflow::LifecycleOperation::Ensure,
-        );
+        let status = peer_status_from_descriptor(DescriptorStatusInput {
+            alias: "edge",
+            descriptor: &descriptor,
+            remote_control: "127.0.0.1:19081".parse().unwrap(),
+            remote_tcp: "127.0.0.1:19080".parse().unwrap(),
+            install_state: "healthy",
+            install_phase: "start_service",
+            service_manager: "systemd_user",
+            recovery_attempts: 1,
+            install_args: Some(&args),
+            remote_path: Some("/home/me/bin/ssh_proxy"),
+            operation: peer_lifecycle::workflow::LifecycleOperation::Ensure,
+        });
         assert_eq!(status.health, "healthy");
         assert_eq!(status.service_manager.as_deref(), Some("systemd_user"));
         assert_eq!(status.transport_protocols, vec!["tls-tcp", "plain-tcp"]);

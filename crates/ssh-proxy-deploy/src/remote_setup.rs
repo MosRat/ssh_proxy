@@ -1,3 +1,4 @@
+use crate::commands::sh_quote as shell_quote;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -46,11 +47,11 @@ impl RemoteArtifactIntent {
         }
     }
 
-    pub fn read_command(&self) -> String {
+    pub fn read_command(&self) -> anyhow::Result<String> {
         build_remote_setup_read_command(&self.server_dir, &self.relative_path)
     }
 
-    pub fn write_command(&self) -> String {
+    pub fn write_command(&self) -> anyhow::Result<String> {
         build_remote_setup_write_command(
             &self.server_dir,
             &self.relative_path,
@@ -200,36 +201,48 @@ pub fn build_proxy_env(proxy_url: &str, no_proxy: &str) -> BTreeMap<String, Stri
     env
 }
 
-fn build_remote_setup_read_command(server_dir: &str, relative_path: &str) -> String {
-    format!(
-        "set -eu; server_dir={server_dir}; relative_path={relative_path}; target=\"$HOME/$server_dir/$relative_path\"; if [ -f \"$target\" ]; then cat \"$target\"; fi",
+pub fn validate_remote_setup_path(path: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !path.contains('\\')
+            && !path.chars().any(char::is_control)
+            && !path.split('/').any(|part| matches!(part, "" | "." | ".."))
+            && !(path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                && path.as_bytes().get(1) == Some(&b':')),
+        "expected a relative remote setup path with normal components"
+    );
+    Ok(())
+}
+
+fn build_remote_setup_read_command(
+    server_dir: &str,
+    relative_path: &str,
+) -> anyhow::Result<String> {
+    validate_remote_setup_path(server_dir)?;
+    validate_remote_setup_path(relative_path)?;
+    Ok(format!(
+        "set -eu; server_dir={server_dir}; relative_path={relative_path}; case \"/$server_dir/$relative_path/\" in */../*|*/./*|*//*) exit 2;; esac; target=\"$HOME/$server_dir/$relative_path\"; if [ -f \"$target\" ]; then cat \"$target\"; fi",
         server_dir = shell_quote(server_dir),
         relative_path = shell_quote(relative_path),
-    )
+    ))
 }
 
 fn build_remote_setup_write_command(
     server_dir: &str,
     relative_path: &str,
     backup_existing: bool,
-) -> String {
+) -> anyhow::Result<String> {
+    validate_remote_setup_path(server_dir)?;
+    validate_remote_setup_path(relative_path)?;
     let backup = if backup_existing {
         "if [ -f \"$target\" ]; then cp \"$target\" \"$target.vscode-remote-proxy.bak\" 2>/dev/null || true; fi; "
     } else {
         ""
     };
-    format!(
-        "set -eu; server_dir={server_dir}; relative_path={relative_path}; target=\"$HOME/$server_dir/$relative_path\"; mkdir -p \"$(dirname \"$target\")\"; tmp=\"$target.tmp.$$\"; umask 077; cat > \"$tmp\"; {backup}mv \"$tmp\" \"$target\"; chmod 600 \"$target\" 2>/dev/null || true",
+    Ok(format!(
+        "set -eu; server_dir={server_dir}; relative_path={relative_path}; case \"/$server_dir/$relative_path/\" in */../*|*/./*|*//*) exit 2;; esac; target=\"$HOME/$server_dir/$relative_path\"; mkdir -p \"$(dirname \"$target\")\"; tmp=\"$target.tmp.$$\"; umask 077; cat > \"$tmp\"; {backup}mv \"$tmp\" \"$target\"; chmod 600 \"$target\" 2>/dev/null || true",
         server_dir = shell_quote(server_dir),
         relative_path = shell_quote(relative_path),
-    )
-}
-
-fn shell_quote(value: &str) -> String {
-    if value.is_empty() {
-        return "''".to_string();
-    }
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
+    ))
 }
 
 #[cfg(test)]
@@ -246,13 +259,24 @@ mod tests {
             "write settings",
         );
 
-        let command = intent.write_command();
+        let command = intent.write_command().unwrap();
 
         assert!(command.contains("cat > \"$tmp\""));
         assert!(command.contains(".vscode-server"));
         assert!(command.contains("settings.json"));
         assert!(!command.contains("http.proxy"));
         assert!(!command.contains("<<"));
+    }
+
+    #[test]
+    fn rejects_ambiguous_remote_setup_paths_before_rendering() {
+        for path in [
+            "", ".", "./.", "a/./b", "../dir", "/dir", "a//b", "C:/dir", "a\\b", "a\nb",
+        ] {
+            assert!(build_remote_setup_read_command(path, "settings.json").is_err());
+            assert!(build_remote_setup_write_command(".vscode-server", path, false).is_err());
+            assert!(crate::build_cleanup_script_with_git(path, &[], false).is_err());
+        }
     }
 
     #[test]

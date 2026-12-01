@@ -18,7 +18,8 @@ use super::{
 
 impl From<&ProxyArgs> for RouteIntent {
     fn from(args: &ProxyArgs) -> Self {
-        let mut intent = RouteIntent::new(proxy_ssh_target(args), RouteDirection::LocalUsesRemote);
+        let mut intent =
+            RouteIntent::new(SshTargetIntent::from(args), RouteDirection::LocalUsesRemote);
         intent.transport = args.remote_transport.into();
         intent.remote_platform = args.remote_os.into();
         intent.deployment = args.deploy.into();
@@ -26,22 +27,22 @@ impl From<&ProxyArgs> for RouteIntent {
         intent.remote_bin = args.remote_bin.clone();
         intent.remote_token = args.remote_token.clone();
         intent.endpoint = proxy_endpoint(args);
-        intent.runtime = runtime_tuning(
-            Some(args.reconnect_delay_secs),
-            Some(args.reconnect_max_delay_secs),
-            Some(args.connect_timeout_secs),
-            Some(args.transport_pool_size),
-            args.ssh_session_pool_size,
-            args.workload_hint.map(Into::into),
-            quic_tuning(
+        intent.runtime = RuntimeTuningIntent {
+            reconnect_delay_secs: Some(args.reconnect_delay_secs),
+            reconnect_max_delay_secs: Some(args.reconnect_max_delay_secs),
+            connect_timeout_secs: Some(args.connect_timeout_secs),
+            transport_pool_size: Some(args.transport_pool_size),
+            ssh_session_pool_size: args.ssh_session_pool_size,
+            workload_hint: args.workload_hint.map(Into::into),
+            quic: quic_tuning(
                 Some(args.quic_max_bidi_streams),
                 Some(args.quic_stream_receive_window),
                 Some(args.quic_receive_window),
                 Some(args.quic_keep_alive_interval_secs),
                 Some(args.quic_idle_timeout_secs),
             ),
-            args.no_reconnect,
-        );
+            no_reconnect: args.no_reconnect,
+        };
         intent.persist = false;
         intent
     }
@@ -50,7 +51,7 @@ impl From<&ProxyArgs> for RouteIntent {
 impl From<&RouteArgs> for RouteIntent {
     fn from(args: &RouteArgs) -> Self {
         let mut intent = RouteIntent::new(
-            route_ssh_target(args),
+            SshTargetIntent::from(args),
             model::RouteDirection::from(args.direction),
         );
         intent.connect_mode = args.connect_mode.into();
@@ -61,22 +62,22 @@ impl From<&RouteArgs> for RouteIntent {
         intent.remote_bin = args.remote_bin.clone();
         intent.remote_token = args.remote_token.clone();
         intent.endpoint = route_endpoint(args);
-        intent.runtime = runtime_tuning(
-            args.reconnect_delay_secs,
-            args.reconnect_max_delay_secs,
-            args.connect_timeout_secs,
-            args.transport_pool_size,
-            args.ssh_session_pool_size,
-            args.workload_hint.map(Into::into),
-            quic_tuning(
+        intent.runtime = RuntimeTuningIntent {
+            reconnect_delay_secs: args.reconnect_delay_secs,
+            reconnect_max_delay_secs: args.reconnect_max_delay_secs,
+            connect_timeout_secs: args.connect_timeout_secs,
+            transport_pool_size: args.transport_pool_size,
+            ssh_session_pool_size: args.ssh_session_pool_size,
+            workload_hint: args.workload_hint.map(Into::into),
+            quic: quic_tuning(
                 args.quic_max_bidi_streams,
                 args.quic_stream_receive_window,
                 args.quic_receive_window,
                 args.quic_keep_alive_interval_secs,
                 args.quic_idle_timeout_secs,
             ),
-            args.no_reconnect,
-        );
+            no_reconnect: args.no_reconnect,
+        };
         intent.id = args.id.clone();
         intent.persist = !args.volatile;
         intent
@@ -85,10 +86,8 @@ impl From<&RouteArgs> for RouteIntent {
 
 impl From<&NodeForwardArgs> for RouteIntent {
     fn from(args: &NodeForwardArgs) -> Self {
-        let mut intent = RouteIntent::new(
-            node_forward_ssh_target(args),
-            RouteDirection::LocalUsesRemote,
-        );
+        let mut intent =
+            RouteIntent::new(SshTargetIntent::from(args), RouteDirection::LocalUsesRemote);
         intent.transport = args.remote_transport.into();
         intent.remote_platform = args.remote_os.into();
         intent.deployment = args.deploy.into();
@@ -96,22 +95,22 @@ impl From<&NodeForwardArgs> for RouteIntent {
         intent.remote_bin = args.remote_bin.clone();
         intent.remote_token = args.remote_token.clone();
         intent.endpoint = node_forward_endpoint(args);
-        intent.runtime = runtime_tuning(
-            Some(args.reconnect_delay_secs),
-            Some(args.reconnect_max_delay_secs),
-            Some(args.connect_timeout_secs),
-            Some(args.transport_pool_size),
-            args.ssh_session_pool_size,
-            args.workload_hint.map(Into::into),
-            quic_tuning(
+        intent.runtime = RuntimeTuningIntent {
+            reconnect_delay_secs: Some(args.reconnect_delay_secs),
+            reconnect_max_delay_secs: Some(args.reconnect_max_delay_secs),
+            connect_timeout_secs: Some(args.connect_timeout_secs),
+            transport_pool_size: Some(args.transport_pool_size),
+            ssh_session_pool_size: args.ssh_session_pool_size,
+            workload_hint: args.workload_hint.map(Into::into),
+            quic: quic_tuning(
                 Some(args.quic_max_bidi_streams),
                 Some(args.quic_stream_receive_window),
                 Some(args.quic_receive_window),
                 Some(args.quic_keep_alive_interval_secs),
                 Some(args.quic_idle_timeout_secs),
             ),
-            args.no_reconnect,
-        );
+            no_reconnect: args.no_reconnect,
+        };
         intent.id = args.id.clone();
         intent.persist = !args.volatile;
         intent
@@ -121,7 +120,7 @@ impl From<&NodeForwardArgs> for RouteIntent {
 impl From<&ReverseArgs> for RouteIntent {
     fn from(args: &ReverseArgs) -> Self {
         let mut intent =
-            RouteIntent::new(reverse_ssh_target(args), RouteDirection::RemoteUsesLocal);
+            RouteIntent::new(SshTargetIntent::from(args), RouteDirection::RemoteUsesLocal);
         intent.connect_mode = RouteConnectMode::ReverseLink;
         intent.transport = TransportMode::Exec;
         intent.remote_platform = args.remote_os.into();
@@ -130,16 +129,16 @@ impl From<&ReverseArgs> for RouteIntent {
         intent.remote_bin = args.remote_bin.clone();
         intent.endpoint =
             reverse_endpoint(args.remote_listen, &args.tcp_target, &args.egress_proxy);
-        intent.runtime = runtime_tuning(
-            Some(args.reconnect_delay_secs),
-            Some(args.reconnect_max_delay_secs),
-            Some(args.connect_timeout_secs),
-            Some(args.transport_pool_size),
-            None,
-            None,
-            QuicRuntimeTuningIntent::default(),
-            args.no_reconnect,
-        );
+        intent.runtime = RuntimeTuningIntent {
+            reconnect_delay_secs: Some(args.reconnect_delay_secs),
+            reconnect_max_delay_secs: Some(args.reconnect_max_delay_secs),
+            connect_timeout_secs: Some(args.connect_timeout_secs),
+            transport_pool_size: Some(args.transport_pool_size),
+            ssh_session_pool_size: None,
+            workload_hint: None,
+            quic: QuicRuntimeTuningIntent::default(),
+            no_reconnect: args.no_reconnect,
+        };
         intent.persist = false;
         intent
     }
@@ -147,10 +146,8 @@ impl From<&ReverseArgs> for RouteIntent {
 
 impl From<&ReverseTaskArgs> for RouteIntent {
     fn from(args: &ReverseTaskArgs) -> Self {
-        let mut intent = RouteIntent::new(
-            reverse_task_ssh_target(args),
-            RouteDirection::RemoteUsesLocal,
-        );
+        let mut intent =
+            RouteIntent::new(SshTargetIntent::from(args), RouteDirection::RemoteUsesLocal);
         intent.connect_mode = RouteConnectMode::ReverseLink;
         intent.transport = TransportMode::Exec;
         intent.remote_platform = args.remote_os.into();
@@ -159,16 +156,16 @@ impl From<&ReverseTaskArgs> for RouteIntent {
         intent.remote_bin = args.remote_bin.clone();
         intent.endpoint =
             reverse_endpoint(args.remote_listen, &args.tcp_target, &args.egress_proxy);
-        intent.runtime = runtime_tuning(
-            Some(args.reconnect_delay_secs),
-            Some(args.reconnect_max_delay_secs),
-            Some(args.connect_timeout_secs),
-            None,
-            None,
-            None,
-            QuicRuntimeTuningIntent::default(),
-            args.no_reconnect,
-        );
+        intent.runtime = RuntimeTuningIntent {
+            reconnect_delay_secs: Some(args.reconnect_delay_secs),
+            reconnect_max_delay_secs: Some(args.reconnect_max_delay_secs),
+            connect_timeout_secs: Some(args.connect_timeout_secs),
+            transport_pool_size: None,
+            ssh_session_pool_size: None,
+            workload_hint: None,
+            quic: QuicRuntimeTuningIntent::default(),
+            no_reconnect: args.no_reconnect,
+        };
         intent.persist = true;
         intent
     }
@@ -176,10 +173,8 @@ impl From<&ReverseTaskArgs> for RouteIntent {
 
 impl From<&NodeReverseArgs> for RouteIntent {
     fn from(args: &NodeReverseArgs) -> Self {
-        let mut intent = RouteIntent::new(
-            node_reverse_ssh_target(args),
-            RouteDirection::RemoteUsesLocal,
-        );
+        let mut intent =
+            RouteIntent::new(SshTargetIntent::from(args), RouteDirection::RemoteUsesLocal);
         intent.connect_mode = RouteConnectMode::ReverseLink;
         intent.transport = TransportMode::Exec;
         intent.remote_platform = args.remote_os.into();
@@ -188,16 +183,16 @@ impl From<&NodeReverseArgs> for RouteIntent {
         intent.remote_bin = args.remote_bin.clone();
         intent.endpoint =
             reverse_endpoint(args.remote_listen, &args.tcp_target, &args.egress_proxy);
-        intent.runtime = runtime_tuning(
-            Some(args.reconnect_delay_secs),
-            Some(args.reconnect_max_delay_secs),
-            Some(args.connect_timeout_secs),
-            None,
-            None,
-            None,
-            QuicRuntimeTuningIntent::default(),
-            args.no_reconnect,
-        );
+        intent.runtime = RuntimeTuningIntent {
+            reconnect_delay_secs: Some(args.reconnect_delay_secs),
+            reconnect_max_delay_secs: Some(args.reconnect_max_delay_secs),
+            connect_timeout_secs: Some(args.connect_timeout_secs),
+            transport_pool_size: None,
+            ssh_session_pool_size: None,
+            workload_hint: None,
+            quic: QuicRuntimeTuningIntent::default(),
+            no_reconnect: args.no_reconnect,
+        };
         intent.id = args.id.clone();
         intent.persist = !args.volatile;
         intent
@@ -207,7 +202,7 @@ impl From<&NodeReverseArgs> for RouteIntent {
 impl From<&InstallRemoteArgs> for RemoteInstallIntent {
     fn from(args: &InstallRemoteArgs) -> Self {
         let mut intent = RemoteInstallIntent::new(
-            install_ssh_target(args),
+            SshTargetIntent::from(args),
             args.remote_tcp,
             args.remote_control,
             args.persist.into(),
@@ -234,7 +229,7 @@ impl From<&InstallRemoteArgs> for RemoteInstallIntent {
 impl From<&PeerBootstrapArgs> for PeerBootstrapIntent {
     fn from(args: &PeerBootstrapArgs) -> Self {
         let mut install = RemoteInstallIntent::new(
-            peer_bootstrap_ssh_target(args),
+            SshTargetIntent::from(args),
             args.remote_tcp,
             args.remote_control,
             PersistenceMode::None,
@@ -250,160 +245,37 @@ impl From<&PeerBootstrapArgs> for PeerBootstrapIntent {
     }
 }
 
-fn ssh_target(
-    target: &str,
-    ssh_args: &[String],
-    ssh_command: Option<&String>,
-    user: &Option<String>,
-    port: Option<u16>,
-    identity: &[PathBuf],
-    config: &Option<PathBuf>,
-    known_hosts: &Option<PathBuf>,
-    accept_new: bool,
-    insecure_ignore_host_key: bool,
-    jump: &[String],
-) -> SshTargetIntent {
-    let mut intent = SshTargetIntent::new(target.to_string());
-    intent.ssh_args = ssh_args.to_vec();
-    intent.ssh_command = ssh_command.cloned();
-    intent.user = user.clone();
-    intent.port = port;
-    intent.identity = identity.to_vec();
-    intent.config = config.clone();
-    intent.known_hosts = known_hosts.clone();
-    intent.accept_new = accept_new;
-    intent.insecure_ignore_host_key = insecure_ignore_host_key;
-    intent.jump = jump.to_vec();
-    intent
+// The compatibility entrypoints expose the same flattened SSH options.
+macro_rules! impl_ssh_target {
+    ($ty:ty, $port:ident, |$args:ident| $command:expr) => {
+        impl From<&$ty> for SshTargetIntent {
+            fn from($args: &$ty) -> Self {
+                Self {
+                    target: $args.target.clone(),
+                    ssh_args: $args.ssh_args.clone(),
+                    ssh_command: $command,
+                    user: $args.user.clone(),
+                    port: $args.$port,
+                    identity: $args.identity.clone(),
+                    config: $args.config.clone(),
+                    known_hosts: $args.known_hosts.clone(),
+                    accept_new: $args.accept_new,
+                    insecure_ignore_host_key: $args.insecure_ignore_host_key,
+                    jump: $args.jump.clone(),
+                }
+            }
+        }
+    };
 }
 
-fn proxy_ssh_target(args: &ProxyArgs) -> SshTargetIntent {
-    ssh_target(
-        &args.target,
-        &args.ssh_args,
-        args.ssh_command.as_ref(),
-        &args.user,
-        args.port,
-        &args.identity,
-        &args.config,
-        &args.known_hosts,
-        args.accept_new,
-        args.insecure_ignore_host_key,
-        &args.jump,
-    )
-}
-
-fn route_ssh_target(args: &RouteArgs) -> SshTargetIntent {
-    ssh_target(
-        &args.target,
-        &args.ssh_args,
-        None,
-        &args.user,
-        args.ssh_port,
-        &args.identity,
-        &args.config,
-        &args.known_hosts,
-        args.accept_new,
-        args.insecure_ignore_host_key,
-        &args.jump,
-    )
-}
-
-fn node_forward_ssh_target(args: &NodeForwardArgs) -> SshTargetIntent {
-    ssh_target(
-        &args.target,
-        &args.ssh_args,
-        None,
-        &args.user,
-        args.port,
-        &args.identity,
-        &args.config,
-        &args.known_hosts,
-        args.accept_new,
-        args.insecure_ignore_host_key,
-        &args.jump,
-    )
-}
-
-fn reverse_ssh_target(args: &ReverseArgs) -> SshTargetIntent {
-    ssh_target(
-        &args.target,
-        &args.ssh_args,
-        None,
-        &args.user,
-        args.port,
-        &args.identity,
-        &args.config,
-        &args.known_hosts,
-        args.accept_new,
-        args.insecure_ignore_host_key,
-        &args.jump,
-    )
-}
-
-fn reverse_task_ssh_target(args: &ReverseTaskArgs) -> SshTargetIntent {
-    ssh_target(
-        &args.target,
-        &args.ssh_args,
-        None,
-        &args.user,
-        args.port,
-        &args.identity,
-        &args.config,
-        &args.known_hosts,
-        args.accept_new,
-        args.insecure_ignore_host_key,
-        &args.jump,
-    )
-}
-
-fn node_reverse_ssh_target(args: &NodeReverseArgs) -> SshTargetIntent {
-    ssh_target(
-        &args.target,
-        &args.ssh_args,
-        None,
-        &args.user,
-        args.port,
-        &args.identity,
-        &args.config,
-        &args.known_hosts,
-        args.accept_new,
-        args.insecure_ignore_host_key,
-        &args.jump,
-    )
-}
-
-fn install_ssh_target(args: &InstallRemoteArgs) -> SshTargetIntent {
-    ssh_target(
-        &args.target,
-        &args.ssh_args,
-        args.ssh_command.as_ref(),
-        &args.user,
-        args.port,
-        &args.identity,
-        &args.config,
-        &args.known_hosts,
-        args.accept_new,
-        args.insecure_ignore_host_key,
-        &args.jump,
-    )
-}
-
-fn peer_bootstrap_ssh_target(args: &PeerBootstrapArgs) -> SshTargetIntent {
-    ssh_target(
-        &args.target,
-        &args.ssh_args,
-        None,
-        &args.user,
-        args.port,
-        &args.identity,
-        &args.config,
-        &args.known_hosts,
-        args.accept_new,
-        args.insecure_ignore_host_key,
-        &args.jump,
-    )
-}
+impl_ssh_target!(ProxyArgs, port, |args| args.ssh_command.clone());
+impl_ssh_target!(RouteArgs, ssh_port, |args| None);
+impl_ssh_target!(NodeForwardArgs, port, |args| None);
+impl_ssh_target!(ReverseArgs, port, |args| None);
+impl_ssh_target!(ReverseTaskArgs, port, |args| None);
+impl_ssh_target!(NodeReverseArgs, port, |args| None);
+impl_ssh_target!(InstallRemoteArgs, port, |args| args.ssh_command.clone());
+impl_ssh_target!(PeerBootstrapArgs, port, |args| None);
 
 fn proxy_endpoint(args: &ProxyArgs) -> RouteEndpointIntent {
     RouteEndpointIntent {
@@ -478,28 +350,6 @@ fn core_tcp_target(value: &Option<TcpTarget>) -> Option<model::TcpTarget> {
 
 fn clone_path(value: Option<&Path>) -> Option<PathBuf> {
     value.map(Path::to_path_buf)
-}
-
-fn runtime_tuning(
-    reconnect_delay_secs: Option<u64>,
-    reconnect_max_delay_secs: Option<u64>,
-    connect_timeout_secs: Option<u64>,
-    transport_pool_size: Option<usize>,
-    ssh_session_pool_size: Option<usize>,
-    workload_hint: Option<model::WorkloadHint>,
-    quic: QuicRuntimeTuningIntent,
-    no_reconnect: bool,
-) -> RuntimeTuningIntent {
-    RuntimeTuningIntent {
-        reconnect_delay_secs,
-        reconnect_max_delay_secs,
-        connect_timeout_secs,
-        transport_pool_size,
-        ssh_session_pool_size,
-        workload_hint,
-        quic,
-        no_reconnect,
-    }
 }
 
 fn quic_tuning(

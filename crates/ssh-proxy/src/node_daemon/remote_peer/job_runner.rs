@@ -1,3 +1,4 @@
+use super::report::LifecycleReportInput;
 use anyhow::Result;
 
 use crate::{cli, deploy, peer_lifecycle, repair};
@@ -24,14 +25,16 @@ impl NodeManager {
         spec: Option<&ProxySessionSpec>,
         force_install: bool,
     ) -> Result<bool> {
-        self.remote_peer_phase(
+        let job = super::RemotePeerJob {
             alias,
             job_id,
             job_kind,
             spec,
+        };
+        self.remote_peer_phase(
+            job,
             &install_args,
             JobPhase::InspectPeerDescriptor,
-            32,
             "inspecting persistent remote peer descriptor",
         )
         .await?;
@@ -55,10 +58,7 @@ impl NodeManager {
                     descriptor_version_message(&result.descriptor)
                 };
                 self.record_peer_waiting(
-                    alias,
-                    job_id,
-                    job_kind,
-                    spec,
+                    job,
                     &install_args,
                     Some(message),
                     "remote descriptor is stale; bootstrapping persistent peer",
@@ -67,10 +67,7 @@ impl NodeManager {
             }
             Err(err) => {
                 self.record_peer_waiting(
-                    alias,
-                    job_id,
-                    job_kind,
-                    spec,
+                    job,
                     &install_args,
                     Some(format!("{err:#}")),
                     "remote descriptor unavailable; bootstrapping persistent peer",
@@ -79,47 +76,31 @@ impl NodeManager {
             }
         }
 
-        for (phase, progress, message) in [
+        for (phase, message) in [
             (
                 JobPhase::DependencyCheck,
-                34,
                 "checking remote peer dependencies",
             ),
-            (JobPhase::StageRemotePeer, 36, "staging remote peer binary"),
+            (JobPhase::StageRemotePeer, "staging remote peer binary"),
             (
                 JobPhase::WritePeerConfig,
-                38,
                 "writing remote peer configuration",
             ),
             (
                 JobPhase::InstallPeerService,
-                40,
                 "installing remote peer service",
             ),
         ] {
-            self.remote_peer_phase(
-                alias,
-                job_id,
-                job_kind,
-                spec,
-                &install_args,
-                phase,
-                progress,
-                message,
-            )
-            .await?;
+            self.remote_peer_phase(job, &install_args, phase, message)
+                .await?;
         }
 
         match deploy::install_remote(install_args.clone()).await {
             Ok(result) => {
                 self.remote_peer_phase(
-                    alias,
-                    job_id,
-                    job_kind,
-                    spec,
+                    job,
                     &install_args,
                     JobPhase::PeerHealthProbe,
-                    42,
                     "remote peer service answered health probe",
                 )
                 .await?;
@@ -148,17 +129,17 @@ impl NodeManager {
                         transport_protocols: Vec::new(),
                         service_manager: Some("auto".to_string()),
                         descriptor_hash: None,
-                        install: Some(remote_peer_lifecycle_report(
+                        install: Some(remote_peer_lifecycle_report(LifecycleReportInput {
                             alias,
-                            peer_lifecycle::workflow::PeerLifecyclePhase::Failed,
-                            peer_lifecycle::workflow::LifecycleOperation::Ensure,
-                            Some(&install_args),
-                            install_args.remote_path.as_deref(),
-                            "auto",
-                            Some(&blocker),
-                            Some(&error),
-                            0,
-                        )),
+                            phase: peer_lifecycle::workflow::PeerLifecyclePhase::Failed,
+                            operation: peer_lifecycle::workflow::LifecycleOperation::Ensure,
+                            install_args: Some(&install_args),
+                            remote_path: install_args.remote_path.as_deref(),
+                            service_manager: "auto",
+                            blocker: Some(&blocker),
+                            last_error: Some(&error),
+                            recovery_attempts: 0,
+                        })),
                         dependency_report: Some(remote_dependency_report()),
                         update_required: false,
                         blocker: Some(blocker.clone()),

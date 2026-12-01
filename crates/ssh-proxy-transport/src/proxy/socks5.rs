@@ -8,6 +8,10 @@ use tokio::{
 pub const SOCKS_VERSION: u8 = 5;
 
 pub async fn negotiate_no_auth(stream: &mut TcpStream) -> Result<()> {
+    tokio::time::timeout(std::time::Duration::from_secs(30), negotiate(stream)).await?
+}
+
+async fn negotiate(stream: &mut TcpStream) -> Result<()> {
     let version = stream.read_u8().await?;
     if version != SOCKS_VERSION {
         bail!("invalid SOCKS version {version}");
@@ -32,6 +36,14 @@ pub struct Request {
 
 impl Request {
     pub async fn read_from(stream: &mut TcpStream) -> Result<Self> {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            Self::read_request(stream),
+        )
+        .await?
+    }
+
+    async fn read_request(stream: &mut TcpStream) -> Result<Self> {
         let version = stream.read_u8().await?;
         if version != SOCKS_VERSION {
             bail!("invalid SOCKS request version {version}");
@@ -96,6 +108,7 @@ async fn read_addr(stream: &mut TcpStream) -> Result<String> {
         }
         3 => {
             let len = stream.read_u8().await? as usize;
+            anyhow::ensure!(len > 0, "empty SOCKS domain name");
             let mut name = vec![0_u8; len];
             stream.read_exact(&mut name).await?;
             String::from_utf8(name).context("SOCKS domain name is not utf-8")
@@ -142,6 +155,7 @@ pub fn parse_udp_packet(bytes: &[u8]) -> Result<UdpPacket> {
                 .get(pos)
                 .ok_or_else(|| anyhow!("truncated domain length"))? as usize;
             pos += 1;
+            anyhow::ensure!(len > 0, "empty SOCKS domain name");
             let name = bytes
                 .get(pos..pos + len)
                 .ok_or_else(|| anyhow!("truncated domain name"))?;
@@ -186,6 +200,7 @@ pub fn build_udp_packet(host: &str, port: u16, data: &[u8]) -> Result<Vec<u8>> {
             }
         }
     } else {
+        anyhow::ensure!(!host.is_empty(), "empty SOCKS domain name");
         let bytes = host.as_bytes();
         if bytes.len() > u8::MAX as usize {
             bail!("UDP response hostname too long");
@@ -211,6 +226,12 @@ mod tests {
         assert_eq!(parsed.host, "example.com");
         assert_eq!(parsed.port, 5353);
         assert_eq!(parsed.data, b"hello");
+    }
+
+    #[test]
+    fn udp_rejects_empty_domain_names() {
+        assert!(build_udp_packet("", 53, &[]).is_err());
+        assert!(parse_udp_packet(&[0, 0, 0, 3, 0, 0, 53]).is_err());
     }
 
     #[test]

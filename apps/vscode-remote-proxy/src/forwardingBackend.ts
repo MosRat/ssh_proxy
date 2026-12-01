@@ -12,6 +12,6 @@ export interface ForwardingBackend {
   fail(message: string): void;
   start(config: RemoteProxyConfig, sshHost: string, proxy: AppliedProxy): Promise<void> | void;
   startAndWait(config: RemoteProxyConfig, sshHost: string, proxy: AppliedProxy, waitMs: number): Promise<void>;
-  stop(clearIntent?: boolean): void;
+  stop(clearIntent?: boolean): Promise<void>;
   dispose(): void;
 }

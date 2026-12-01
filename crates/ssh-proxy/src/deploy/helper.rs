@@ -27,17 +27,17 @@ pub async fn ensure_helper(
             .clone()
             .unwrap_or_else(|| "ssh_proxy".to_string()));
     }
-    if let Some(path) = &args.remote_path {
-        if args.deploy == cli::DeployMode::Auto {
-            match probe_helper(client, path, args.remote_os, capability).await {
-                Ok(()) => return Ok(path.clone()),
-                Err(err) => {
-                    warn!(
-                        remote_path = %path,
-                        error = %err,
-                        "remote helper probe failed; uploading a fresh helper"
-                    );
-                }
+    if let Some(path) = &args.remote_path
+        && args.deploy == cli::DeployMode::Auto
+    {
+        match probe_helper(client, path, args.remote_os, capability).await {
+            Ok(()) => return Ok(path.clone()),
+            Err(err) => {
+                warn!(
+                    remote_path = %path,
+                    error = %err,
+                    "remote helper probe failed; uploading a fresh helper"
+                );
             }
         }
     }
@@ -152,10 +152,10 @@ pub async fn upload_helper(
         }
         cli::RemoteOs::Windows => {
             let escaped = remote_path.replace('\'', "''");
-            let command = format!(
-                "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$p=[Environment]::ExpandEnvironmentVariables('{}'); $d=Split-Path -Parent $p; if ($d) {{ New-Item -ItemType Directory -Force -Path $d | Out-Null }}; $fs=[IO.File]::Open($p,'Create','Write','None'); [Console]::OpenStandardInput().CopyTo($fs); $fs.Close()\"",
+            let command = ssh_proxy_core::command::powershell_command(&format!(
+                r#"$p=[Environment]::ExpandEnvironmentVariables('{}'); $d=Split-Path -Parent $p; if ($d) {{ New-Item -ItemType Directory -Force -Path $d | Out-Null }}; $fs=[IO.File]::Open($p,'Create','Write','None'); [Console]::OpenStandardInput().CopyTo($fs); $fs.Close()"#,
                 escaped
-            );
+            ));
             client.exec_upload(command, bytes).await?;
         }
     }
@@ -194,10 +194,10 @@ async fn remote_helper_matches(
     let command = match remote_os {
         cli::RemoteOs::Windows => {
             let escaped = remote_path.replace('\'', "''");
-            format!(
-                "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$p=[Environment]::ExpandEnvironmentVariables('{}'); if (!(Test-Path -LiteralPath $p)) {{ exit 2 }}; $h=(Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToLowerInvariant(); $l=(Get-Item -LiteralPath $p).Length; Write-Output \\\"$h $l\\\"\"",
+            ssh_proxy_core::command::powershell_command(&format!(
+                r#"$p=[Environment]::ExpandEnvironmentVariables('{}'); if (!(Test-Path -LiteralPath $p)) {{ exit 2 }}; $h=(Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToLowerInvariant(); $l=(Get-Item -LiteralPath $p).Length; Write-Output "$h $l""#,
                 escaped
-            )
+            ))
         }
         cli::RemoteOs::Unix | cli::RemoteOs::Auto => format!(
             "set -eu; p={}; [ -f \"$p\" ] || exit 2; if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum \"$p\" | awk '{{print $1}}'); elif command -v shasum >/dev/null 2>&1; then h=$(shasum -a 256 \"$p\" | awk '{{print $1}}'); else exit 3; fi; l=$(wc -c <\"$p\" | tr -d ' '); printf '%s %s\\n' \"$h\" \"$l\"",
@@ -227,7 +227,7 @@ async fn remote_helper_checksum_via_admin(
     remote_os: cli::RemoteOs,
 ) -> Result<RemoteAdminChecksumReport> {
     let remote_platform: RemotePlatform = remote_os.into();
-    let command = remote_admin_stdin_command(remote_path, remote_platform);
+    let command = remote_admin_stdin_command(remote_path, remote_platform)?;
     let intent = RemoteAdminIntent::Checksum {
         path: remote_path.to_string(),
     };

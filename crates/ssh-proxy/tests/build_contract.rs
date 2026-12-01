@@ -1753,6 +1753,9 @@ fn collect_production_panic_violations(path: &Path, violations: &mut Vec<String>
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", entry_path.display()));
         let production_text = text.split("#[cfg(test)]").next().unwrap_or("");
         for (line_number, line) in production_text.lines().enumerate() {
+            // A lint expectation is an attribute, not a call to Result::expect.
+            let line = line.trim_start();
+            let line = line.strip_prefix("#[expect(").unwrap_or(line);
             for pattern in ["unwrap(", "expect(", "panic!(", "todo!(", "unimplemented!("] {
                 if line.contains(pattern) {
                     violations.push(format!(

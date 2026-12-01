@@ -53,7 +53,7 @@ pub(crate) async fn run(args: cli::NodeControlArgs, config: config::AppConfig) -
                 .clone()
                 .unwrap_or_else(|| format!("forward:{}->{}", args.listen, args.target));
             let persist = !args.volatile;
-            let proxy = proxy_args_from_node_forward(args);
+            let proxy = proxy_args_from_node_forward(*args);
             NodeRequest::route_start_forward(id, persist, proxy)
                 .with_auth_token(auth_token)
                 .to_line()?
@@ -64,12 +64,12 @@ pub(crate) async fn run(args: cli::NodeControlArgs, config: config::AppConfig) -
                 .clone()
                 .unwrap_or_else(|| format!("reverse:{}<-{}", args.remote_listen, args.target));
             let persist = !args.volatile;
-            let reverse = reverse_args_from_node_reverse(args);
+            let reverse = reverse_args_from_node_reverse(*args);
             NodeRequest::route_start_reverse(id, persist, reverse, None)
                 .with_auth_token(auth_token)
                 .to_line()?
         }
-        cli::NodeControlCommand::RoutePlan(args) => NodeRequest::route_plan(args)
+        cli::NodeControlCommand::RoutePlan(args) => NodeRequest::route_plan(*args)
             .with_auth_token(auth_token)
             .to_line()?,
         cli::NodeControlCommand::StopRoute { id } => NodeRequest::route_stop(id)
@@ -115,6 +115,21 @@ pub(crate) async fn run(args: cli::NodeControlArgs, config: config::AppConfig) -
             .with_auth_token(auth_token)
             .to_line()?,
         cli::NodeControlCommand::Send { json } => {
+            let json = if json == "-" {
+                use tokio::io::AsyncReadExt;
+                let mut payload = String::new();
+                tokio::io::stdin()
+                    .take((control_socket::MAX_CONTROL_REQUEST_BYTES + 1) as u64)
+                    .read_to_string(&mut payload)
+                    .await?;
+                anyhow::ensure!(
+                    payload.len() <= control_socket::MAX_CONTROL_REQUEST_BYTES,
+                    "control request too large"
+                );
+                payload
+            } else {
+                json
+            };
             let mut value: Value =
                 serde_json::from_str(&json).context("invalid node control JSON")?;
             attach_auth_token(&mut value, auth_token);

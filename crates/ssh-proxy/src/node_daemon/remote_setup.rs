@@ -304,7 +304,8 @@ mod tests {
             true,
             "write settings",
         )
-        .write_command();
+        .write_command()
+        .unwrap();
         let read = RemoteArtifactIntent::new(
             ".vscode-server",
             "remote-proxy-status.json",
@@ -312,7 +313,8 @@ mod tests {
             false,
             "read status",
         )
-        .read_command();
+        .read_command()
+        .unwrap();
 
         assert!(write.contains("cat > \"$tmp\""));
         assert!(write.contains(".vscode-remote-proxy.bak"));

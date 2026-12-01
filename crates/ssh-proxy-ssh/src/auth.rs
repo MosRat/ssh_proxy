@@ -58,9 +58,8 @@ pub(crate) async fn authenticate(
         }
     }
 
-    match session.authenticate_none(target.user.clone()).await {
-        Ok(AuthResult::Success) => return Ok(()),
-        Ok(_) | Err(_) => {}
+    if let Ok(AuthResult::Success) = session.authenticate_none(target.user.clone()).await {
+        return Ok(());
     }
 
     bail!("SSH authentication failed: no accepted agent identity or unencrypted identity file");

@@ -1,3 +1,4 @@
+import { redactSshProxyText } from './sshProxyCliUtils';
 import type { AppliedProxy } from './types';
 
 export type RemoteProxyMenuStatus = 'stopped' | 'starting' | 'running' | 'failed';
@@ -49,7 +50,7 @@ export function buildRemoteProxyMenuItems(
     },
     {
       label: '$(gear) Apply Remote Settings',
-      description: snapshot.proxy ? `Write ${snapshot.proxy.remoteUrl} to remote VS Code, terminal, and Git settings` : 'Apply settings from the configured remote port',
+      description: snapshot.proxy ? `Write ${redactSshProxyText(snapshot.proxy.remoteUrl)} to remote VS Code, terminal, and Git settings` : 'Apply settings from the configured remote port',
       run: () => actions.applySettingsOnly(),
     },
     {

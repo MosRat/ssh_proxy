@@ -135,12 +135,12 @@ impl PeerTransportServer for NodeTransportHandler {
     }
 }
 
-struct ActiveTransportGuard<'a> {
+pub(super) struct ActiveTransportGuard<'a> {
     active: &'a AtomicU32,
 }
 
 impl<'a> ActiveTransportGuard<'a> {
-    fn new(total: &'a AtomicU32, active: &'a AtomicU32) -> Self {
+    pub(super) fn new(total: &'a AtomicU32, active: &'a AtomicU32) -> Self {
         total.fetch_add(1, Ordering::Relaxed);
         active.fetch_add(1, Ordering::Relaxed);
         Self { active }
@@ -150,7 +150,7 @@ impl<'a> ActiveTransportGuard<'a> {
 impl Drop for ActiveTransportGuard<'_> {
     fn drop(&mut self) {
         self.active
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_sub(1)
             })
             .ok();

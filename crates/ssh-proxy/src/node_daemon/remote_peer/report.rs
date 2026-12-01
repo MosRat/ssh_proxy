@@ -5,19 +5,34 @@ use crate::{cli, deploy, peer_lifecycle};
 
 use super::{PeerStatusRecord, phase_mapping::lifecycle_phase_from_install_state};
 
-pub(super) fn peer_status_from_descriptor(
-    alias: &str,
-    descriptor: &Value,
-    remote_control: std::net::SocketAddr,
-    remote_tcp: std::net::SocketAddr,
-    install_state: &str,
-    install_phase: &str,
-    service_manager: &str,
-    recovery_attempts: u32,
-    install_args: Option<&cli::InstallRemoteArgs>,
-    remote_path: Option<&str>,
-    operation: peer_lifecycle::workflow::LifecycleOperation,
-) -> PeerStatusRecord {
+pub(super) struct DescriptorStatusInput<'a> {
+    pub(super) alias: &'a str,
+    pub(super) descriptor: &'a Value,
+    pub(super) remote_control: std::net::SocketAddr,
+    pub(super) remote_tcp: std::net::SocketAddr,
+    pub(super) install_state: &'a str,
+    pub(super) install_phase: &'a str,
+    pub(super) service_manager: &'a str,
+    pub(super) recovery_attempts: u32,
+    pub(super) install_args: Option<&'a cli::InstallRemoteArgs>,
+    pub(super) remote_path: Option<&'a str>,
+    pub(super) operation: peer_lifecycle::workflow::LifecycleOperation,
+}
+
+pub(super) fn peer_status_from_descriptor(input: DescriptorStatusInput<'_>) -> PeerStatusRecord {
+    let DescriptorStatusInput {
+        alias,
+        descriptor,
+        remote_control,
+        remote_tcp,
+        install_state,
+        install_phase,
+        service_manager,
+        recovery_attempts,
+        install_args,
+        remote_path,
+        operation,
+    } = input;
     let protocols = descriptor
         .get("transport_protocols")
         .and_then(Value::as_array)
@@ -51,17 +66,17 @@ pub(super) fn peer_status_from_descriptor(
         transport_protocols: protocols,
         service_manager: Some(service_manager.to_string()),
         descriptor_hash: Some(value_hash(descriptor)),
-        install: Some(remote_peer_lifecycle_report(
+        install: Some(remote_peer_lifecycle_report(LifecycleReportInput {
             alias,
-            lifecycle_phase_from_install_state(install_state, install_phase),
+            phase: lifecycle_phase_from_install_state(install_state, install_phase),
             operation,
             install_args,
             remote_path,
             service_manager,
-            None,
-            None,
+            blocker: None,
+            last_error: None,
             recovery_attempts,
-        )),
+        })),
         dependency_report: Some(remote_dependency_report()),
         update_required: descriptor_update_required(descriptor),
         blocker: None,
@@ -74,10 +89,7 @@ pub(super) fn peer_status_from_descriptor(
 }
 
 pub(super) fn descriptor_update_required(descriptor: &Value) -> bool {
-    descriptor
-        .get("version")
-        .and_then(Value::as_str)
-        .map_or(true, |version| version != env!("CARGO_PKG_VERSION"))
+    descriptor.get("version").and_then(Value::as_str) != Some(env!("CARGO_PKG_VERSION"))
 }
 
 pub(super) fn descriptor_install_required(descriptor: &Value, force: bool) -> bool {
@@ -167,18 +179,26 @@ fn value_hash(value: &Value) -> String {
     out
 }
 
-pub(super) fn remote_peer_lifecycle_report(
-    alias: &str,
-    phase: peer_lifecycle::workflow::PeerLifecyclePhase,
-    operation: peer_lifecycle::workflow::LifecycleOperation,
-    install_args: Option<&cli::InstallRemoteArgs>,
-    remote_path: Option<&str>,
-    service_manager: &str,
-    blocker: Option<&str>,
-    last_error: Option<&str>,
-    recovery_attempts: u32,
-) -> Value {
-    remote_peer_lifecycle_report_record(
+pub(super) fn remote_peer_lifecycle_report(input: LifecycleReportInput<'_>) -> Value {
+    remote_peer_lifecycle_report_record(input).to_redacted_value()
+}
+
+pub(super) struct LifecycleReportInput<'a> {
+    pub(super) alias: &'a str,
+    pub(super) phase: peer_lifecycle::workflow::PeerLifecyclePhase,
+    pub(super) operation: peer_lifecycle::workflow::LifecycleOperation,
+    pub(super) install_args: Option<&'a cli::InstallRemoteArgs>,
+    pub(super) remote_path: Option<&'a str>,
+    pub(super) service_manager: &'a str,
+    pub(super) blocker: Option<&'a str>,
+    pub(super) last_error: Option<&'a str>,
+    pub(super) recovery_attempts: u32,
+}
+
+pub(super) fn remote_peer_lifecycle_report_record(
+    input: LifecycleReportInput<'_>,
+) -> peer_lifecycle::report::PeerLifecycleReport {
+    let LifecycleReportInput {
         alias,
         phase,
         operation,
@@ -188,21 +208,7 @@ pub(super) fn remote_peer_lifecycle_report(
         blocker,
         last_error,
         recovery_attempts,
-    )
-    .to_redacted_value()
-}
-
-pub(super) fn remote_peer_lifecycle_report_record(
-    alias: &str,
-    phase: peer_lifecycle::workflow::PeerLifecyclePhase,
-    operation: peer_lifecycle::workflow::LifecycleOperation,
-    install_args: Option<&cli::InstallRemoteArgs>,
-    remote_path: Option<&str>,
-    service_manager: &str,
-    blocker: Option<&str>,
-    last_error: Option<&str>,
-    recovery_attempts: u32,
-) -> peer_lifecycle::report::PeerLifecycleReport {
+    } = input;
     let mut report = if let Some(args) = install_args {
         let provider = peer_lifecycle::service_provider::provider_for_remote_report(
             service_manager,

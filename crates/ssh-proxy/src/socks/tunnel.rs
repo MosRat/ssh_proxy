@@ -32,6 +32,14 @@ impl TunnelBackend {
     }
 }
 
+pub(super) struct TunnelRequest {
+    pub host: String,
+    pub port: u16,
+    pub response: TunnelResponse,
+    pub initial_remote: Vec<u8>,
+    pub mode: RelayMode,
+}
+
 pub(super) enum TunnelResponse {
     None,
     SocksSuccess,
@@ -55,12 +63,14 @@ pub(super) async fn handle_http_proxy(
             open_tunnel(
                 stream,
                 peer,
-                host,
-                port,
                 backend,
-                TunnelResponse::HttpConnect,
-                Vec::new(),
-                RelayMode::Raw,
+                TunnelRequest {
+                    host,
+                    port,
+                    response: TunnelResponse::HttpConnect,
+                    initial_remote: Vec::new(),
+                    mode: RelayMode::Raw,
+                },
             )
             .await
         }
@@ -72,12 +82,14 @@ pub(super) async fn handle_http_proxy(
             open_tunnel(
                 stream,
                 peer,
-                host,
-                port,
                 backend,
-                TunnelResponse::None,
-                request,
-                RelayMode::HttpForward,
+                TunnelRequest {
+                    host,
+                    port,
+                    response: TunnelResponse::None,
+                    initial_remote: request,
+                    mode: RelayMode::HttpForward,
+                },
             )
             .await
         }
@@ -87,53 +99,16 @@ pub(super) async fn handle_http_proxy(
 pub(super) async fn open_tunnel(
     stream: TcpStream,
     peer: SocketAddr,
-    host: String,
-    port: u16,
     backend: TunnelBackend,
-    response: TunnelResponse,
-    initial_remote: Vec<u8>,
-    mode: RelayMode,
+    request: TunnelRequest,
 ) -> Result<()> {
     match backend {
-        TunnelBackend::Spx(state) => {
-            super::open_tunnel(
-                stream,
-                peer,
-                host,
-                port,
-                state,
-                response,
-                initial_remote,
-                mode,
-            )
-            .await
-        }
+        TunnelBackend::Spx(state) => super::open_tunnel(stream, peer, state, request).await,
         TunnelBackend::SshNative(state) => {
-            super::open_tunnel_ssh_native(
-                stream,
-                peer,
-                host,
-                port,
-                state,
-                response,
-                initial_remote,
-                mode,
-            )
-            .await
+            super::open_tunnel_ssh_native(stream, peer, state, request).await
         }
         TunnelBackend::QuicNative { state, kind } => {
-            super::open_tunnel_quic_native(
-                stream,
-                peer,
-                host,
-                port,
-                kind,
-                state,
-                response,
-                initial_remote,
-                mode,
-            )
-            .await
+            super::open_tunnel_quic_native(stream, peer, kind, state, request).await
         }
     }
 }

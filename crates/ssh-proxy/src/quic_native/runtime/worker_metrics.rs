@@ -35,7 +35,7 @@ impl ConnectionWorker {
 
     pub(in crate::quic_native::runtime) fn record_flow_closed(&self, reset: bool) {
         self.active_quic_flows
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_sub(1)
             })
             .ok();
@@ -69,7 +69,7 @@ impl State {
 
     pub fn record_tcp_close(&self) {
         self.active_tcp
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_sub(1)
             })
             .ok();

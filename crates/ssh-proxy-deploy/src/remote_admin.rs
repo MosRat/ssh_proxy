@@ -76,13 +76,16 @@ pub struct RemoteAdminGitConfigReport {
     pub removed_values: usize,
 }
 
-pub fn remote_admin_stdin_command(remote_path: &str, remote_platform: RemotePlatform) -> String {
-    match remote_platform {
-        RemotePlatform::Windows => format!("{} remote admin", windows_command_arg(remote_path)),
+pub fn remote_admin_stdin_command(
+    remote_path: &str,
+    remote_platform: RemotePlatform,
+) -> anyhow::Result<String> {
+    Ok(match remote_platform {
+        RemotePlatform::Windows => format!("{} remote admin", windows_command_arg(remote_path)?),
         RemotePlatform::Unix | RemotePlatform::Auto => {
             format!("{} remote admin", sh_quote(remote_path))
         }
-    }
+    })
 }
 
 pub fn remote_admin_ok(kind: &str, data: Value) -> Value {
@@ -124,12 +127,12 @@ pub fn apply_git_proxy_config(
     let mut config = load_git_config(config_path)?;
     if let Some(proxy) = http_proxy {
         config
-            .set_raw_value(&"http.proxy", proxy)
+            .set_raw_value("http.proxy", proxy)
             .map_err(|err| err.to_string())?;
     }
     if let Some(proxy) = https_proxy {
         config
-            .set_raw_value(&"https.proxy", proxy)
+            .set_raw_value("https.proxy", proxy)
             .map_err(|err| err.to_string())?;
     }
     let after = write_git_config(config_path, &config)?;
@@ -177,11 +180,25 @@ fn write_git_config(path: &Path, config: &gix_config::File) -> Result<Vec<u8>, S
     Ok(bytes)
 }
 
-fn windows_command_arg(value: &str) -> String {
-    if value.starts_with('"') && value.ends_with('"') {
-        return value.to_string();
+fn windows_command_arg(value: &str) -> anyhow::Result<String> {
+    let path = value
+        .strip_prefix('"')
+        .and_then(|p| p.strip_suffix('"'))
+        .unwrap_or(value);
+    if path.is_empty()
+        || path
+            .strip_prefix("%LOCALAPPDATA%")
+            .unwrap_or(path)
+            .contains([
+                '"', '%', '!', '$', '`', ';', '&', '|', '<', '>', '^', '\u{201c}', '\u{201d}',
+                '\u{201e}',
+            ])
+        || path.ends_with('\\')
+        || path.chars().any(char::is_control)
+    {
+        anyhow::bail!("invalid Windows executable path");
     }
-    format!("\"{}\"", value.replace('"', "\\\""))
+    Ok(format!("\"{path}\""))
 }
 
 #[cfg(test)]
@@ -201,10 +218,23 @@ mod tests {
 
     #[test]
     fn remote_admin_stdin_command_quotes_unix_path() {
-        let command = remote_admin_stdin_command("/tmp/ssh proxy", RemotePlatform::Unix);
+        let command = remote_admin_stdin_command("/tmp/ssh proxy", RemotePlatform::Unix).unwrap();
 
         assert_eq!(command, "'/tmp/ssh proxy' remote admin");
         assert!(!command.contains(" sha256sum "));
+    }
+
+    #[test]
+    fn windows_remote_admin_validates_executable_arguments() {
+        for suffix in [
+            "$", "\x60", ";", "&", "|", "<", ">", "^", "\\", "\"", "%PATH%",
+        ] {
+            assert!(windows_command_arg(&format!("C:\\bin\\proxy{suffix}")).is_err());
+        }
+        assert_eq!(
+            windows_command_arg(r#""%LOCALAPPDATA%\Remote Proxy\ssh_proxy.exe""#).unwrap(),
+            r#""%LOCALAPPDATA%\Remote Proxy\ssh_proxy.exe""#
+        );
     }
 
     #[test]

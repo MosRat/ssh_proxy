@@ -131,7 +131,7 @@ fn workload_hint_policy(input: &RoutePoolSizingInput) -> WorkloadHint {
         .command_workload_hint
         .or(input.profile_workload_hint)
         .or(input.default_workload_hint)
-        .unwrap_or_else(|| {
+        .unwrap_or({
             if input.has_tcp_target {
                 WorkloadHint::Large
             } else {

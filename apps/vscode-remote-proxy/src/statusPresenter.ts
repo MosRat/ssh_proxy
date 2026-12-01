@@ -1,3 +1,4 @@
+import { redactSshProxyText } from './sshProxyCliUtils';
 import * as vscode from 'vscode';
 import { ForwardingBackendStatus } from './forwardingBackend';
 import { describeSshProxyDaemonHealth, describeSshProxyRouteHealth } from './statusDisplay';
@@ -53,20 +54,20 @@ export function updateRemoteProxyStatusBar(
 export function buildRemoteProxyStatusTooltip(input: RemoteProxyStatusPresentation): vscode.MarkdownString {
   const proxy = input.proxy;
   const markdown = new vscode.MarkdownString(undefined, true);
-  markdown.isTrusted = true;
+  markdown.isTrusted = { enabledCommands: ['remoteProxy.openMenu', 'remoteProxy.diagnose', 'remoteProxy.openSettings'] };
   markdown.appendMarkdown('**Remote Proxy**\n\n');
-  markdown.appendMarkdown(`Status: \`${input.effectiveStatus}\`\n\n`);
-  markdown.appendMarkdown(`Backend: \`${input.backend}\`\n\n`);
-  markdown.appendMarkdown(`SSH host: \`${input.sshHost ?? 'not active'}\`\n\n`);
-  markdown.appendMarkdown(`Remote proxy: \`${proxy?.remoteUrl ?? 'not active'}\`\n\n`);
-  markdown.appendMarkdown(`Route: \`${proxy?.routeId ?? 'not active'}\`\n\n`);
-  markdown.appendMarkdown(`Transport: \`${proxy?.selectedTransport ?? 'not active'}\`\n\n`);
-  markdown.appendMarkdown(`Fallback: \`${proxy?.fallbackReason ?? 'none'}\`\n\n`);
-  markdown.appendMarkdown(`Daemon health: \`${sanitizeMarkdownValue(describeSshProxyDaemonHealth(input.backend, input.kernelStatus))}\`\n\n`);
-  markdown.appendMarkdown(`Route health: \`${sanitizeMarkdownValue(describeSshProxyRouteHealth(input.backend, input.kernelStatus))}\`\n\n`);
-  markdown.appendMarkdown(`Local proxy: \`${proxy?.local.url ?? 'not active'}\`\n\n`);
+  markdown.appendText(redactSshProxyText(`Status: ${input.effectiveStatus}\n\n`));
+  markdown.appendText(redactSshProxyText(`Backend: ${input.backend}\n\n`));
+  markdown.appendText(redactSshProxyText(`SSH host: ${input.sshHost ?? 'not active'}\n\n`));
+  markdown.appendText(redactSshProxyText(`Remote proxy: ${proxy?.remoteUrl ?? 'not active'}\n\n`));
+  markdown.appendText(redactSshProxyText(`Route: ${proxy?.routeId ?? 'not active'}\n\n`));
+  markdown.appendText(redactSshProxyText(`Transport: ${proxy?.selectedTransport ?? 'not active'}\n\n`));
+  markdown.appendText(redactSshProxyText(`Fallback: ${proxy?.fallbackReason ?? 'none'}\n\n`));
+  markdown.appendText(redactSshProxyText(`Daemon health: ${describeSshProxyDaemonHealth(input.backend, input.kernelStatus)}\n\n`));
+  markdown.appendText(redactSshProxyText(`Route health: ${describeSshProxyRouteHealth(input.backend, input.kernelStatus)}\n\n`));
+  markdown.appendText(redactSshProxyText(`Local proxy: ${proxy?.local.url ?? 'not active'}\n\n`));
   if (input.lastError) {
-    markdown.appendMarkdown(`Last error: \`${sanitizeMarkdownValue(input.lastError)}\`\n\n`);
+    markdown.appendText(redactSshProxyText(`Last error: ${input.lastError}\n\n`));
   }
   markdown.appendMarkdown('[Open Menu](command:remoteProxy.openMenu) | [Diagnose](command:remoteProxy.diagnose) | [Settings](command:remoteProxy.openSettings)');
   return markdown;
@@ -79,9 +80,5 @@ export function describeRemoteProxyMenuPlaceholder(
   const proxy = snapshot.proxy?.remoteUrl ?? 'not active';
   const host = snapshot.detectedHost ?? 'host unresolved';
   const transport = snapshot.proxy?.selectedTransport ?? 'transport unknown';
-  return `${status} | ${host} | ${transport} | ${proxy}`;
-}
-
-function sanitizeMarkdownValue(value: string): string {
-  return value.replace(/`/g, "'");
+  return redactSshProxyText(`${status} | ${host} | ${transport} | ${proxy}`);
 }

@@ -25,7 +25,7 @@ mod relay;
 mod tunnel;
 
 use relay::RelayMode;
-use tunnel::{TunnelBackend, TunnelResponse};
+use tunnel::{TunnelBackend, TunnelRequest, TunnelResponse};
 
 pub async fn handle_client(
     mut stream: TcpStream,
@@ -65,12 +65,14 @@ pub async fn handle_fixed_target(
     tunnel::open_tunnel(
         stream,
         peer,
-        target.host,
-        target.port,
         TunnelBackend::spx(state),
-        TunnelResponse::None,
-        Vec::new(),
-        RelayMode::Raw,
+        TunnelRequest {
+            host: target.host,
+            port: target.port,
+            response: TunnelResponse::None,
+            initial_remote: Vec::new(),
+            mode: RelayMode::Raw,
+        },
     )
     .await
 }
@@ -93,12 +95,14 @@ pub async fn handle_client_ssh_native(
             tunnel::open_tunnel(
                 stream,
                 peer,
-                request.host,
-                request.port,
                 TunnelBackend::ssh_native(state),
-                TunnelResponse::SocksSuccess,
-                Vec::new(),
-                RelayMode::Raw,
+                TunnelRequest {
+                    host: request.host,
+                    port: request.port,
+                    response: TunnelResponse::SocksSuccess,
+                    initial_remote: Vec::new(),
+                    mode: RelayMode::Raw,
+                },
             )
             .await
         }
@@ -124,12 +128,14 @@ pub async fn handle_fixed_target_ssh_native(
     tunnel::open_tunnel(
         stream,
         peer,
-        target.host,
-        target.port,
         TunnelBackend::ssh_native(state),
-        TunnelResponse::None,
-        Vec::new(),
-        RelayMode::Raw,
+        TunnelRequest {
+            host: target.host,
+            port: target.port,
+            response: TunnelResponse::None,
+            initial_remote: Vec::new(),
+            mode: RelayMode::Raw,
+        },
     )
     .await
 }
@@ -157,12 +163,14 @@ pub async fn handle_client_quic_native(
             tunnel::open_tunnel(
                 stream,
                 peer,
-                request.host,
-                request.port,
                 TunnelBackend::quic_native(state, quic_native::TargetKind::TcpConnect),
-                TunnelResponse::SocksSuccess,
-                Vec::new(),
-                RelayMode::Raw,
+                TunnelRequest {
+                    host: request.host,
+                    port: request.port,
+                    response: TunnelResponse::SocksSuccess,
+                    initial_remote: Vec::new(),
+                    mode: RelayMode::Raw,
+                },
             )
             .await
         }
@@ -188,12 +196,14 @@ pub async fn handle_fixed_target_quic_native(
     tunnel::open_tunnel(
         stream,
         peer,
-        target.host,
-        target.port,
         TunnelBackend::quic_native(state, quic_native::TargetKind::FixedTcp),
-        TunnelResponse::None,
-        Vec::new(),
-        RelayMode::Raw,
+        TunnelRequest {
+            host: target.host,
+            port: target.port,
+            response: TunnelResponse::None,
+            initial_remote: Vec::new(),
+            mode: RelayMode::Raw,
+        },
     )
     .await
 }
@@ -209,12 +219,14 @@ async fn handle_connect(
     tunnel::open_tunnel(
         stream,
         peer,
-        host,
-        port,
         backend,
-        TunnelResponse::SocksSuccess,
-        Vec::new(),
-        RelayMode::Raw,
+        TunnelRequest {
+            host,
+            port,
+            response: TunnelResponse::SocksSuccess,
+            initial_remote: Vec::new(),
+            mode: RelayMode::Raw,
+        },
     )
     .await
 }
@@ -222,13 +234,16 @@ async fn handle_connect(
 async fn open_tunnel(
     mut stream: TcpStream,
     peer: SocketAddr,
-    host: String,
-    port: u16,
     state: Arc<controller::SharedState>,
-    response: TunnelResponse,
-    initial_remote: Vec<u8>,
-    mode: RelayMode,
+    request: TunnelRequest,
 ) -> Result<()> {
+    let TunnelRequest {
+        host,
+        port,
+        response,
+        initial_remote,
+        mode,
+    } = request;
     state.record_tcp_open();
     let _guard = TcpConnGuard {
         state: state.clone(),
@@ -300,13 +315,16 @@ async fn open_tunnel(
 async fn open_tunnel_ssh_native(
     mut stream: TcpStream,
     peer: SocketAddr,
-    host: String,
-    port: u16,
     state: Arc<ssh_native::State>,
-    response: TunnelResponse,
-    initial_remote: Vec<u8>,
-    _mode: RelayMode,
+    request: TunnelRequest,
 ) -> Result<()> {
+    let TunnelRequest {
+        host,
+        port,
+        response,
+        initial_remote,
+        mode: _,
+    } = request;
     state.record_tcp_open();
     let _guard = SshNativeTcpConnGuard {
         state: state.clone(),
@@ -357,14 +375,17 @@ async fn open_tunnel_ssh_native(
 async fn open_tunnel_quic_native(
     mut stream: TcpStream,
     peer: SocketAddr,
-    host: String,
-    port: u16,
     kind: quic_native::TargetKind,
     state: Arc<quic_native::State>,
-    response: TunnelResponse,
-    initial_remote: Vec<u8>,
-    _mode: RelayMode,
+    request: TunnelRequest,
 ) -> Result<()> {
+    let TunnelRequest {
+        host,
+        port,
+        response,
+        initial_remote,
+        mode: _,
+    } = request;
     state.record_tcp_open();
     let _guard = QuicNativeTcpConnGuard {
         state: state.clone(),

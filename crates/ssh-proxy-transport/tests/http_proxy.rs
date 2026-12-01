@@ -60,6 +60,19 @@ async fn connect_requests_keep_tunnel_semantics() {
 }
 
 #[test]
+fn response_rewrite_rejects_ambiguous_framing() {
+    for fields in [
+        "Content-Length: 1\r\nContent-Length: 2",
+        "Connection: Content-Length\r\nContent-Length: 2",
+        "Content-Length: 1\r\nTransfer-Encoding: chunked",
+        "X-Header: value\nextra",
+    ] {
+        let head = format!("HTTP/1.1 200 OK\r\n{fields}\r\n\r\n");
+        assert!(rewrite_response_head_for_proxy_close(head.as_bytes()).is_err());
+    }
+}
+
+#[test]
 fn response_rewrite_closes_close_delimited_keep_alive() {
     let (rewritten, mode) = rewrite_response_head_for_proxy_close(
         b"HTTP/1.1 200 OK\r\n\
